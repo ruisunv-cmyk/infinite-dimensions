@@ -98,8 +98,53 @@ void main() {
   vec3 warm = vec3(0.86, 0.76, 0.58);
   vec3 col = mix(cool, warm, uT * 0.5 + 0.5);
   col = mix(col, vec3(0.93, 0.92, 0.89), smoothstep(0.55, 0.95, vSeed) * 0.6);
-  float twinkle = 0.7 + 0.3 * sin(uTime * 0.9 + vSeed * 40.0);
-  gl_FragColor = vec4(col, a * a * 0.75 * vFade * twinkle);
+  float twinkle = 0.65 + 0.35 * sin(uTime * 0.9 + vSeed * 40.0);
+  gl_FragColor = vec4(col, pow(a, 2.4) * 0.42 * vFade * twinkle);
+}
+`;
+
+const STRATA_VERTEX = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vNormalW;
+varying vec3 vPosW;
+void main() {
+  vUv = uv;
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vPosW = world.xyz;
+  vNormalW = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}
+`;
+
+const STRATA_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+varying vec3 vNormalW;
+varying vec3 vPosW;
+uniform float uTime;
+uniform float uSeed;
+uniform vec3 uTint;
+uniform vec3 uCore;
+void main() {
+  vec3 n = normalize(vNormalW);
+  vec3 v = normalize(cameraPosition - vPosW);
+  float ndv = abs(dot(n, v));
+  float fres = pow(1.0 - ndv, 2.2);
+  float bodyLight = 0.3 + 0.7 * clamp(dot(n, normalize(vec3(0.4, 0.8, 0.5))), 0.0, 1.0);
+
+  // Concentric luminous strata etched around the ring cross-section.
+  float bands = pow(0.5 + 0.5 * sin(vUv.y * 6.28318 * 4.0 + uSeed), 18.0);
+  float flow = fract(vUv.x * 1.6 - uTime * 0.22 + uSeed * 0.37);
+  float pulse = exp(-pow((flow - 0.5) * 16.0, 2.0));
+  float flow2 = fract(-vUv.x * 1.1 - uTime * 0.13 + uSeed * 0.71);
+  float pulse2 = exp(-pow((flow2 - 0.5) * 20.0, 2.0));
+
+  vec3 obsidian = vec3(0.025, 0.035, 0.055) * bodyLight;
+  vec3 col = obsidian;
+  col += uTint * bands * (0.62 + pulse * 2.1 + pulse2 * 1.0);
+  col += uTint * fres * 1.15;
+  col += mix(uCore, uTint, 0.35) * (pulse * bands * 0.9 + pulse2 * 0.3);
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
@@ -137,6 +182,7 @@ export function TemporalScene() {
     discovered: false,
     seam: 0,
     tension: -1,
+    timeAccum: 0,
   });
 
   const floorMaterial = useDisposable(
@@ -152,16 +198,29 @@ export function TemporalScene() {
     [],
   );
 
-  const ringMaterial = useDisposable(
+  const ringMaterials = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#1a1e24',
-        metalness: 0.9,
-        roughness: 0.28,
-        emissive: '#5f6a6e',
-        emissiveIntensity: 0.4,
-      }),
+      RINGS.map(
+        (_, index) =>
+          new THREE.ShaderMaterial({
+            vertexShader: STRATA_VERTEX,
+            fragmentShader: STRATA_FRAGMENT,
+            uniforms: {
+              uTime: { value: 0 },
+              uSeed: { value: index * 1.37 },
+              uTint: { value: new THREE.Color('#6c94a6') },
+              uCore: { value: new THREE.Color('#f4ead6') },
+            },
+          }),
+      ),
     [],
+  );
+
+  useEffect(
+    () => () => {
+      ringMaterials.forEach((material) => material.dispose());
+    },
+    [ringMaterials],
   );
 
   const beadMaterial = useDisposable(
@@ -227,9 +286,10 @@ export function TemporalScene() {
   );
 
   const target = useMemo(() => new THREE.Vector3(), []);
-  const cool = useMemo(() => new THREE.Color('#6c94a6'), []);
-  const warm = useMemo(() => new THREE.Color('#d8bc8a'), []);
+  const cool = useMemo(() => new THREE.Color('#2f9dff'), []);
+  const warm = useMemo(() => new THREE.Color('#f5a844'), []);
   const tempColor = useMemo(() => new THREE.Color(), []);
+  const mid = useMemo(() => new THREE.Color('#7fd4e8'), []);
   const echoWarm = useMemo(() => new THREE.Color('#f4ead6'), []);
 
   useWorldCommand('temporal', (command) => {
@@ -301,11 +361,15 @@ export function TemporalScene() {
       ring.position.y = data.y + Math.sin(s.t * 2.1 + index * 1.3) * 0.16;
     });
 
+    s.timeAccum += dt * (s.frozen ? 0.04 : 1);
     const normalized = s.t * 0.5 + 0.5;
-    tempColor.copy(cool).lerp(warm, normalized);
+    if (normalized < 0.5) tempColor.copy(cool).lerp(mid, normalized * 2);
+    else tempColor.copy(mid).lerp(warm, (normalized - 0.5) * 2);
     beadMaterial.color.copy(tempColor);
-    ringMaterial.emissive.copy(tempColor).multiplyScalar(0.45);
-    ringMaterial.emissiveIntensity = 0.35 + normalized * 0.4;
+    ringMaterials.forEach((material, index) => {
+      material.uniforms.uTime.value = s.timeAccum + s.t * 1.6 * RINGS[index].speed;
+      material.uniforms.uTint.value.copy(tempColor);
+    });
 
     const focusIndex = normalized * (ECHO_COUNT - 1);
     echoMatRefs.current.forEach((material, index) => {
@@ -370,8 +434,12 @@ export function TemporalScene() {
           position={[0, ring.y, 0]}
         >
           <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[ring.radius, ring.tube, 14, 150, ring.arc]} />
-            <primitive object={ringMaterial} attach="material" />
+            <torusGeometry args={[ring.radius, ring.tube * 1.35, 18, 180, ring.arc]} />
+            <primitive object={ringMaterials[index]} attach="material" />
+          </mesh>
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[ring.radius, ring.tube * 0.22, 8, 160, ring.arc]} />
+            <meshBasicMaterial color="#f4ead6" transparent opacity={0.65} toneMapped={false} />
           </mesh>
           <mesh
             position={[
@@ -402,10 +470,11 @@ export function TemporalScene() {
           return (
             <mesh
               key={index}
-              position={[Math.cos(angle) * 0.52, 0, Math.sin(angle) * 0.52]}
-              rotation={[0, angle, 0]}
+              position={[Math.cos(angle) * 0.56, 0, Math.sin(angle) * 0.56]}
+              rotation={[0, -angle, angle * 0.04]}
+              scale={[0.13, 1.95, 0.08]}
             >
-              <boxGeometry args={[0.22, 3.5, 0.22]} />
+              <octahedronGeometry args={[1, 0]} />
               <meshBasicMaterial
                 ref={(material) => {
                   echoMatRefs.current[index] = material;

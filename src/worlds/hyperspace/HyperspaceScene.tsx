@@ -123,7 +123,7 @@ function buildTwentyFourCell(): Polytope {
 const POLYTOPES: Polytope[] = [buildTesseract(), buildSixteenCell(), buildTwentyFourCell()];
 export const POLYTOPE_NAMES = POLYTOPES.map((poly) => poly.name);
 
-const PROJECT_SCALE = 1.75;
+const PROJECT_SCALE = 1.48;
 const FLOOR_Y = -3.35;
 
 function createLatticeGeometry(): THREE.BufferGeometry {
@@ -168,7 +168,7 @@ function project4(
   ay: number,
   distance: number,
   out: [number, number, number],
-): void {
+): number {
   const cx = Math.cos(ax);
   const sx = Math.sin(ax);
   const x1 = v[0] * cx - v[3] * sx;
@@ -179,8 +179,9 @@ function project4(
   const z1 = v[1] * sy + v[2] * cy;
   const factor = distance / Math.max(0.35, distance - w1 * 0.92);
   out[0] = x1 * factor * PROJECT_SCALE;
-  out[1] = y1 * factor * PROJECT_SCALE + 0.55;
+  out[1] = y1 * factor * PROJECT_SCALE + 0.45;
   out[2] = z1 * factor * PROJECT_SCALE;
+  return w1;
 }
 
 export function HyperspaceScene() {
@@ -215,20 +216,35 @@ export function HyperspaceScene() {
   const poly = POLYTOPES[shapeIndex];
   const buffers = useMemo(() => {
     const edgePositions = new Float32Array(poly.edges.length * 6);
+    const edgeColors = new Float32Array(poly.edges.length * 6);
     const facePositions = new Float32Array(poly.faceTris.length * 3);
     const pointPositions = new Float32Array(poly.vertices.length * 3);
+    const pointColors = new Float32Array(poly.vertices.length * 3);
     const beamPositions = new Float32Array(poly.vertices.length * 6);
 
     const edgeGeo = new THREE.BufferGeometry();
     edgeGeo.setAttribute('position', new THREE.BufferAttribute(edgePositions, 3));
+    edgeGeo.setAttribute('color', new THREE.BufferAttribute(edgeColors, 3));
     const faceGeo = new THREE.BufferGeometry();
     faceGeo.setAttribute('position', new THREE.BufferAttribute(facePositions, 3));
     const pointGeo = new THREE.BufferGeometry();
     pointGeo.setAttribute('position', new THREE.BufferAttribute(pointPositions, 3));
+    pointGeo.setAttribute('color', new THREE.BufferAttribute(pointColors, 3));
     const beamGeo = new THREE.BufferGeometry();
     beamGeo.setAttribute('position', new THREE.BufferAttribute(beamPositions, 3));
 
-    return { edgeGeo, faceGeo, pointGeo, beamGeo, edgePositions, facePositions, pointPositions, beamPositions };
+    return {
+      edgeGeo,
+      faceGeo,
+      pointGeo,
+      beamGeo,
+      edgePositions,
+      edgeColors,
+      facePositions,
+      pointPositions,
+      pointColors,
+      beamPositions,
+    };
   }, [poly]);
 
   useEffect(
@@ -244,12 +260,24 @@ export function HyperspaceScene() {
   const latticeGeo = useMemo(() => createLatticeGeometry(), []);
   useEffect(() => () => latticeGeo.dispose(), [latticeGeo]);
 
+  const wPalette = useMemo(
+    () => ({
+      far: new THREE.Color('#a64dff'),
+      mid: new THREE.Color('#3b6cff'),
+      near: new THREE.Color('#4fd8ff'),
+      hot: new THREE.Color('#f4e7cf'),
+      c: new THREE.Color(),
+    }),
+    [],
+  );
+
   const lineMaterial = useDisposable(
     () =>
       new THREE.LineBasicMaterial({
-        color: '#ddd9ee',
+        color: '#ffffff',
+        vertexColors: true,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -284,8 +312,9 @@ export function HyperspaceScene() {
   const pointMaterial = useDisposable(
     () =>
       new THREE.PointsMaterial({
-        color: '#f0eaff',
-        size: 0.085,
+        color: '#ffffff',
+        vertexColors: true,
+        size: 0.095,
         sizeAttenuation: true,
         transparent: true,
         opacity: 0.95,
@@ -393,8 +422,20 @@ export function HyperspaceScene() {
     s.crystal = damp(s.crystal, crystalTarget, 3, dt);
 
     const projected: Array<[number, number, number]> = poly.vertices.map(() => [0, 0, 0]);
-    poly.vertices.forEach((vertex, index) => {
-      project4(vertex, s.ax, s.ay, s.dist, projected[index]);
+    const wValues = poly.vertices.map((vertex, index) => {
+      const w = project4(vertex, s.ax, s.ay, s.dist, projected[index]);
+      const t = clamp((w + 1.45) / 2.9, 0, 1);
+      if (t < 0.5) {
+        wPalette.c.copy(wPalette.far).lerp(wPalette.mid, t * 2);
+      } else {
+        wPalette.c.copy(wPalette.mid).lerp(wPalette.near, (t - 0.5) * 2);
+      }
+      wPalette.c.multiplyScalar(0.78 + t * 0.4);
+      const o3 = index * 3;
+      buffers.pointColors[o3] = wPalette.c.r;
+      buffers.pointColors[o3 + 1] = wPalette.c.g;
+      buffers.pointColors[o3 + 2] = wPalette.c.b;
+      return wPalette.c.clone();
     });
 
     poly.edges.forEach(([a, b], index) => {
@@ -405,8 +446,17 @@ export function HyperspaceScene() {
       buffers.edgePositions[o + 3] = projected[b][0];
       buffers.edgePositions[o + 4] = projected[b][1];
       buffers.edgePositions[o + 5] = projected[b][2];
+      const ca = wValues[a];
+      const cb = wValues[b];
+      buffers.edgeColors[o] = ca.r;
+      buffers.edgeColors[o + 1] = ca.g;
+      buffers.edgeColors[o + 2] = ca.b;
+      buffers.edgeColors[o + 3] = cb.r;
+      buffers.edgeColors[o + 4] = cb.g;
+      buffers.edgeColors[o + 5] = cb.b;
     });
     buffers.edgeGeo.getAttribute('position').needsUpdate = true;
+    buffers.edgeGeo.getAttribute('color').needsUpdate = true;
 
     poly.faceTris.forEach((vertexIndex, index) => {
       const p = projected[vertexIndex];
@@ -430,11 +480,12 @@ export function HyperspaceScene() {
       buffers.beamPositions[o + 5] = p[2] * 0.55;
     });
     buffers.pointGeo.getAttribute('position').needsUpdate = true;
+    buffers.pointGeo.getAttribute('color').needsUpdate = true;
     buffers.beamGeo.getAttribute('position').needsUpdate = true;
 
-    lineMaterial.opacity = 0.82 + s.crystal * 0.18;
-    faceMaterial.opacity = 0.065 + s.crystal * 0.16;
-    pointMaterial.size = 0.085 + s.crystal * 0.035;
+    lineMaterial.opacity = 0.76 + s.crystal * 0.14;
+    faceMaterial.opacity = 0.05 + s.crystal * 0.14;
+    pointMaterial.size = 0.095 + s.crystal * 0.04;
 
     if (coreRef.current) {
       coreRef.current.rotation.y = time * 0.25;
@@ -444,8 +495,8 @@ export function HyperspaceScene() {
     }
 
     const e = easeOutCubic(entrance.current);
-    camera.position.set(s.nx * 0.45 + (1 - e) * 0.2, 0.7 + s.ny * 0.3 + (1 - e) * 0.5, 10.4 + (1 - e) * 4.6);
-    camera.lookAt(0, 0.55, 0);
+    camera.position.set(s.nx * 0.45 + (1 - e) * 0.2, 0.65 + s.ny * 0.3 + (1 - e) * 0.5, 11.2 + (1 - e) * 4.6);
+    camera.lookAt(0, 0.45, 0);
     if (camera instanceof THREE.PerspectiveCamera) {
       const fov = 42;
       if (Math.abs(camera.fov - fov) > 0.01) {
@@ -486,13 +537,17 @@ export function HyperspaceScene() {
           <primitive object={pointMaterial} attach="material" />
         </points>
 
-        <group ref={coreRef} position={[0, 0.55, 0]}>
+        <group ref={coreRef} position={[0, 0.45, 0]}>
           <mesh>
-            <icosahedronGeometry args={[0.28, 1]} />
-            <meshBasicMaterial color="#f2ead8" wireframe toneMapped={false} />
+            <icosahedronGeometry args={[0.34, 1]} />
+            <meshBasicMaterial color="#d9c9f2" wireframe transparent opacity={0.75} toneMapped={false} />
           </mesh>
           <mesh>
-            <sphereGeometry args={[0.11, 20, 20]} />
+            <octahedronGeometry args={[0.2, 0]} />
+            <meshBasicMaterial color="#f7e8c8" transparent opacity={0.9} toneMapped={false} />
+          </mesh>
+          <mesh>
+            <sphereGeometry args={[0.09, 20, 20]} />
             <meshBasicMaterial color="#fff8e8" toneMapped={false} />
           </mesh>
         </group>

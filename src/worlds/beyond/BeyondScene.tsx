@@ -82,18 +82,36 @@ ${NOISE_2D}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
+  if (r > 1.0) discard;
   float a = atan(p.y, p.x);
-  float swirl = fbm(vec2(a * 1.7 + r * 2.2 - uTime * 0.22, r * 3.6 - uTime * 0.16));
-  float swirl2 = fbm(vec2(a * 2.5 - r * 3.0 + uTime * 0.13, r * 5.2 + swirl * 2.0));
-  float core = smoothstep(1.0, 0.0, r);
-  float rim = exp(-abs(r - 0.88) * 13.0);
-  vec3 col = mix(uJade, uAmethyst, smoothstep(0.32, 0.82, swirl) * 0.38);
-  col = mix(col, uWarm, smoothstep(0.34, 0.86, swirl2));
-  col = mix(col, uCore, core * 0.86);
-  col += uCore * rim * 0.85;
-  float alpha = smoothstep(1.0, 0.93, r) * (0.64 + 0.36 * core);
-  alpha *= 0.82 + uAscend * 0.18;
-  gl_FragColor = vec4(col * (1.12 + uAscend * 0.95), alpha);
+  float n = fbm(vec2(a * 2.0 + r * 3.0 - uTime * 0.12, r * 6.0 + uTime * 0.08));
+
+  // Dark pupil opens slightly as you ascend; structured iris surrounds it.
+  float pupilR = 0.36 + uAscend * 0.12;
+  float inPupil = smoothstep(pupilR + 0.03, pupilR - 0.02, r);
+  float irisZone = smoothstep(pupilR - 0.01, pupilR + 0.05, r) * smoothstep(0.97, 0.84, r);
+
+  // Crisp aperture rim at the pupil boundary (main bloom source).
+  float innerRim = exp(-abs(r - pupilR) * 65.0);
+  float innerRimSoft = exp(-abs(r - pupilR) * 22.0) * 0.3;
+
+  // Fine radial iris filaments and hairline rings.
+  float filaments = pow(0.5 + 0.5 * sin(a * 64.0 + n * 4.0 + uTime * 0.18), 7.0);
+  float filaments2 = pow(0.5 + 0.5 * sin(a * 28.0 - n * 3.0 - uTime * 0.12), 4.0);
+  float ring1 = exp(-abs(r - 0.72) * 90.0);
+  float ring2 = exp(-abs(r - 0.86) * 110.0);
+  float outerCorona = exp(-abs(r - 0.95) * 30.0) * smoothstep(1.0, 0.95, r);
+
+  vec3 irisBase = mix(uJade * 0.55, uWarm * 0.72, smoothstep(0.3, 0.8, n));
+  vec3 col = vec3(0.004, 0.006, 0.012) + uAmethyst * 0.03 * (1.0 - r);
+  col += irisBase * irisZone * (0.22 + filaments * 0.42 + filaments2 * 0.24);
+  col += mix(uWarm, uCore, 0.6) * (innerRim * 1.25 + innerRimSoft);
+  col += uCore * ring1 * 0.38 + uJade * ring2 * 0.32;
+  col += mix(uWarm, uCore, 0.5) * outerCorona * 0.55;
+  col += uWarm * exp(-r * 6.0) * 0.12;
+
+  float alpha = smoothstep(1.0, 0.96, r) * mix(0.92, 0.86, inPupil);
+  gl_FragColor = vec4(col * (0.82 + uAscend * 0.28), alpha);
 }
 `;
 
@@ -114,16 +132,18 @@ void main() {
   float falloff = exp(-r * 1.7);
   float glow = pow(max(0.0, 1.0 - r), 2.6);
   float streak = smoothstep(0.46, 0.86, rays) * falloff;
-  vec3 col = mix(uJade, uWarm, 0.65) * streak * 0.75 + uCore * glow * 0.55;
-  float alpha = clamp(glow * 0.42 + streak * 0.52, 0.0, 1.0) * uStrength;
-  gl_FragColor = vec4(col * 1.2, alpha);
+  vec3 col = mix(uJade, uWarm, 0.65) * streak * 0.45 + uCore * glow * 0.22;
+  float alpha = clamp(glow * 0.22 + streak * 0.38, 0.0, 1.0) * uStrength;
+  gl_FragColor = vec4(col * 0.85, alpha);
 }
 `;
 
 const SHARD_VERTEX = /* glsl */ `
 varying vec3 vNormalW;
 varying vec3 vPosW;
+varying vec3 vLocal;
 void main() {
+  vLocal = position;
   vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vPosW = world.xyz;
   vNormalW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
@@ -135,20 +155,40 @@ const SHARD_FRAGMENT = /* glsl */ `
 precision highp float;
 varying vec3 vNormalW;
 varying vec3 vPosW;
+varying vec3 vLocal;
 uniform float uAscend;
 uniform float uTime;
 uniform vec3 uCore;
 uniform vec3 uWarm;
+uniform vec3 uJade;
 void main() {
-  vec3 n = normalize(vNormalW);
+  // Crisp per-facet normal for cut-crystal planes.
+  vec3 n = normalize(cross(dFdx(vPosW), dFdy(vPosW)));
+  if (dot(n, vNormalW) < 0.0) n = -n;
   vec3 v = normalize(cameraPosition - vPosW);
-  float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.1);
-  float light = 0.35 + 0.65 * clamp(dot(n, normalize(vec3(0.45, 0.85, 0.4))), 0.0, 1.0);
-  float pulse = 0.5 + 0.5 * sin(uTime * 0.9 + vPosW.y * 1.4 + vPosW.x);
-  vec3 col = mix(vec3(0.1, 0.11, 0.13), uWarm * 0.82, 0.28 + 0.6 * uAscend);
-  col *= 0.45 + light * 0.75;
-  col += uCore * fres * (0.55 + uAscend * 1.1);
-  col += uWarm * uAscend * pulse * 0.2;
+  float ndv = clamp(dot(n, v), 0.0, 1.0);
+  float fres = pow(1.0 - ndv, 2.4);
+
+  vec3 l1 = normalize(vec3(0.45, 0.85, 0.4));
+  vec3 l2 = normalize(vec3(-0.6, 0.3, 0.7));
+  float dif1 = clamp(dot(n, l1), 0.0, 1.0);
+  float spec1 = pow(clamp(dot(reflect(-l1, n), v), 0.0, 1.0), 36.0);
+  float spec2 = pow(clamp(dot(reflect(-l2, n), v), 0.0, 1.0), 20.0);
+
+  // Chromatic dispersion on facet rims.
+  vec3 dispersion = vec3(
+    pow(1.0 - ndv, 2.0),
+    pow(1.0 - ndv, 2.6),
+    pow(1.0 - ndv, 3.4)
+  );
+  float pulse = 0.5 + 0.5 * sin(uTime * 1.1 + vPosW.y * 1.6 + vPosW.x);
+  float spine = exp(-abs(vLocal.x) * 7.0) * exp(-abs(vLocal.z) * 7.0) * smoothstep(1.0, 0.1, abs(vLocal.y));
+
+  vec3 glass = mix(vec3(0.012, 0.028, 0.04), uJade * 0.32, dif1 * 0.75 + uAscend * 0.2);
+  vec3 col = glass * (0.45 + dif1 * 0.9);
+  col += mix(uJade, uWarm, 0.32) * dispersion * (1.05 + uAscend * 0.6);
+  col += uCore * (spec1 * 1.2 + spec2 * 0.45);
+  col += mix(uJade, uWarm, 0.45 + 0.3 * pulse) * spine * (0.85 + uAscend * 1.1 + pulse * 0.3);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -168,7 +208,7 @@ void main() {
   p.z += cos(uTime * 0.11 + aSeed * 17.0) * 0.35;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (185.0 / -mv.z), 1.0, 7.5);
+  gl_PointSize = clamp(aSize * uPixelRatio * (185.0 / -mv.z), 1.5, 10.0);
 }
 `;
 
@@ -183,11 +223,11 @@ void main() {
   vec2 c = gl_PointCoord - 0.5;
   float d = length(c);
   if (d > 0.5) discard;
-  float a = smoothstep(0.5, 0.0, d);
+  float a = pow(smoothstep(0.5, 0.0, d), 2.6);
   vec3 col = mix(uJade, uWarm, smoothstep(0.15, 0.7, vSeed));
   col = mix(col, uCore, smoothstep(0.65, 0.98, vSeed) * 0.8);
   float twinkle = 0.55 + 0.45 * sin(uTime * 0.8 + vSeed * 46.0);
-  gl_FragColor = vec4(col, a * a * 0.76 * twinkle);
+  gl_FragColor = vec4(col, a * 0.34 * twinkle);
 }
 `;
 
@@ -382,6 +422,7 @@ export function BeyondScene() {
           uTime: { value: 0 },
           uCore: { value: new THREE.Color('#f7f2e8') },
           uWarm: { value: new THREE.Color('#c9b58c') },
+          uJade: { value: new THREE.Color('#46e0b8') },
         },
       }),
     [],
@@ -473,9 +514,9 @@ export function BeyondScene() {
           lerp(orbitZ, seed.target[2], ease),
         );
         dummy.rotation.set(
-          seed.spin[0] * time + ease * 1.4,
-          seed.spin[1] * time + ease * 0.7,
-          seed.spin[2] * time,
+          seed.spin[0] * time * 0.28 + ease * 1.4,
+          seed.spin[1] * time * 0.28 + ease * 0.7,
+          seed.spin[2] * time * 0.28,
         );
         const grow = 1 + ease * 0.25;
         dummy.scale.set(seed.size[0] * grow, seed.size[1] * grow, seed.size[2] * grow);
@@ -492,14 +533,14 @@ export function BeyondScene() {
     portalMaterial.uniforms.uTime.value = time;
     portalMaterial.uniforms.uAscend.value = s.ascend;
     haloMaterial.uniforms.uTime.value = time;
-    haloMaterial.uniforms.uStrength.value = 0.42 + s.ascend * 0.55;
+    haloMaterial.uniforms.uStrength.value = 0.28 + s.ascend * 0.28;
     shardMaterial.uniforms.uAscend.value = s.ascend;
     shardMaterial.uniforms.uTime.value = time;
-    ringMaterial.emissiveIntensity = 0.45 + s.ascend * 1.4;
+    ringMaterial.emissiveIntensity = 0.32 + s.ascend * 0.62;
     floorMaterial.uniforms.uTime.value = time;
     floorMaterial.uniforms.uAscend.value = s.ascend;
     if (portalLight.current) {
-      portalLight.current.intensity = 70 + s.ascend * 260;
+      portalLight.current.intensity = 55 + s.ascend * 115;
     }
 
     const e = easeOutCubic(entrance.current);

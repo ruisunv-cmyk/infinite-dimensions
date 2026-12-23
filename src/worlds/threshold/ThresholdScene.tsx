@@ -97,6 +97,7 @@ uniform float uTime;
 uniform float uPixelRatio;
 uniform float uApproach;
 varying float vSeed;
+varying float vFade;
 void main() {
   vSeed = aSeed;
   vec3 p = position;
@@ -106,13 +107,16 @@ void main() {
   p.x += (p.x - 1.9) * 0.035 * uApproach;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (190.0 / -mv.z), 1.0, 8.0);
+  gl_PointSize = clamp(aSize * uPixelRatio * (210.0 / -mv.z), 2.0, 16.0);
+  // Fade motes that drift close to the lens or into far haze; keeps text zones clean.
+  vFade = smoothstep(2.6, 7.0, -mv.z) * smoothstep(36.0, 14.0, -mv.z);
 }
 `;
 
 const DUST_FRAGMENT = /* glsl */ `
 precision highp float;
 varying float vSeed;
+varying float vFade;
 uniform float uTime;
 uniform vec3 uAccent;
 uniform vec3 uCore;
@@ -120,10 +124,10 @@ void main() {
   vec2 c = gl_PointCoord - 0.5;
   float d = length(c);
   if (d > 0.5) discard;
-  float a = smoothstep(0.5, 0.0, d);
-  vec3 col = mix(uAccent, uCore, smoothstep(0.25, 0.92, vSeed));
-  float twinkle = 0.6 + 0.4 * sin(uTime * 0.75 + vSeed * 48.0);
-  gl_FragColor = vec4(col, a * a * 0.72 * twinkle);
+  float a = pow(smoothstep(0.5, 0.0, d), 2.4);
+  vec3 col = mix(uAccent, uCore, smoothstep(0.35, 0.92, vSeed));
+  float twinkle = 0.72 + 0.28 * sin(uTime * 0.55 + vSeed * 48.0);
+  gl_FragColor = vec4(col * 0.85, a * 0.15 * twinkle * vFade);
 }
 `;
 
@@ -134,11 +138,13 @@ function DustField({ count }: { count: number }) {
     const seeds = new Float32Array(count);
     const sizes = new Float32Array(count);
     for (let i = 0; i < count; i += 1) {
-      positions[i * 3] = (random() - 0.5) * 28 + 1.5;
-      positions[i * 3 + 1] = random() * 13 - 4;
-      positions[i * 3 + 2] = random() * 22 - 16;
+      // Clustered near the light column like motes caught in a beam, sparse at edges.
+      const spread = (random() + random() + random() - 1.5) * 6.2;
+      positions[i * 3] = 1.9 + spread;
+      positions[i * 3 + 1] = random() * 11 - 3;
+      positions[i * 3 + 2] = -11 + random() * 12;
       seeds[i] = random();
-      sizes[i] = 1.2 + random() * 3.6;
+      sizes[i] = 1.4 + random() * 3.8;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -304,7 +310,7 @@ export function ThresholdScene() {
     [],
   );
 
-  const dustCount = quality === 'high' ? 2800 : quality === 'balanced' ? 1700 : 800;
+  const dustCount = quality === 'high' ? 1050 : quality === 'balanced' ? 680 : 340;
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

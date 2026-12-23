@@ -82,7 +82,13 @@ function ActButton({
   );
 }
 
-export function WorldActions({ world }: { world: WorldId }) {
+export function WorldActions({
+  world,
+  trailing,
+}: {
+  world: WorldId;
+  trailing?: ReactNode;
+}) {
   return (
     <div className="world-actions" role="group" aria-label={`${world} controls`}>
       {world === 'void' && (
@@ -93,10 +99,7 @@ export function WorldActions({ world }: { world: WorldId }) {
       )}
 
       {world === 'geometria' && (
-        <>
-          <ActButton world="geometria" command="reset">Reset rings</ActButton>
-          <span className="act-note mono">Drag horizontally</span>
-        </>
+        <ActButton world="geometria" command="reset">Reset rings</ActButton>
       )}
 
       {world === 'fractal-worlds' && (
@@ -123,7 +126,7 @@ export function WorldActions({ world }: { world: WorldId }) {
           <ActButton world="temporal" command="time-past">−07:13</ActButton>
           <ActButton world="temporal" command="time-now">Now</ActButton>
           <ActButton world="temporal" command="time-future">+07:13</ActButton>
-          <ActButton world="temporal" command="freeze">Freeze / release</ActButton>
+          <ActButton world="temporal" command="freeze">Freeze</ActButton>
         </>
       )}
 
@@ -133,6 +136,8 @@ export function WorldActions({ world }: { world: WorldId }) {
           <ActButton world="beyond" command="reset">Return to base</ActButton>
         </>
       )}
+
+      {trailing}
     </div>
   );
 }

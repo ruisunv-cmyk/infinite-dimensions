@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Html } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { WORLD_LIST } from '@/content/worlds';
@@ -21,8 +22,10 @@ import { useUniverseStore } from '@/state/universeStore';
 import { navigateTo } from '@/lib/navigation';
 import type { WorldMeta } from '@/types/universe';
 
-const GATE_RADIUS = 7.0;
-const GATE_Y = 3.3;
+const GATE_RADIUS = 7.4;
+const GATE_Y = 3.72;
+// Suppress accidental hover from a cursor resting where the entry button was.
+let hoverReadyAt = 0;
 
 const GATE_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -58,10 +61,25 @@ void main() {
   vec3 col = mix(uAccent, uSecondary, smoothstep(0.15, 0.85, n));
   col = mix(col, uCore, smoothstep(0.52, 0.96, n2) * 0.55 + bands * 0.1);
   col += uCore * seam * 0.55 + uAccent * horizon * 0.4;
-  float alpha = (0.2 + veil * 0.5 + bands * 0.07) * edgeX * edgeY;
-  alpha *= 0.62 + uHover * 0.38;
-  col *= 0.8 + uHover * 1.05 + uFound * 0.2;
-  gl_FragColor = vec4(col, alpha);
+  vec3 glass = vec3(0.01, 0.014, 0.024) + mix(uAccent, uSecondary, smoothstep(0.25, 0.8, n)) * (0.16 + veil * 0.42 + bands * 0.12);
+  glass += uCore * (seam * 0.7 + horizon * 0.32) * (0.7 + uHover * 0.9);
+  glass *= 0.78 + uHover * 0.95 + uFound * 0.2;
+  float alpha = (0.9 + veil * 0.1) * edgeX * edgeY;
+  gl_FragColor = vec4(glass, clamp(alpha, 0.0, 0.97));
+}
+`;
+
+const SPOKE_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform vec3 uColor;
+uniform float uStrength;
+void main() {
+  float along = sin(vUv.x * 3.14159);
+  float across = exp(-abs(vUv.y - 0.5) * 12.0);
+  float core = exp(-abs(vUv.y - 0.5) * 34.0);
+  float a = (across * 0.45 + core * 0.8) * along * uStrength;
+  gl_FragColor = vec4(uColor * (1.0 + core * 0.8), a);
 }
 `;
 
@@ -94,7 +112,7 @@ void main() {
   p.y += sin(uTime * 0.22 + aSeed * 24.0) * 0.28;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / -mv.z), 1.0, 5.5);
+  gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / -mv.z), 1.5, 9.0);
 }
 `;
 
@@ -106,10 +124,10 @@ void main() {
   vec2 c = gl_PointCoord - 0.5;
   float d = length(c);
   if (d > 0.5) discard;
-  float a = smoothstep(0.5, 0.0, d);
+  float a = pow(smoothstep(0.5, 0.0, d), 2.6);
   vec3 col = mix(vec3(0.42, 0.55, 0.68), vec3(0.93, 0.92, 0.89), smoothstep(0.2, 0.9, vSeed));
-  float twinkle = 0.55 + 0.45 * sin(uTime * 0.7 + vSeed * 40.0);
-  gl_FragColor = vec4(col, a * a * 0.8 * twinkle);
+  float twinkle = 0.6 + 0.4 * sin(uTime * 0.7 + vSeed * 40.0);
+  gl_FragColor = vec4(col, a * 0.36 * twinkle);
 }
 `;
 
@@ -185,6 +203,8 @@ function Gate({
   const z = Math.sin(angle) * GATE_RADIUS;
   const rotationY = Math.atan2(-x, -z);
   const setHoveredWorld = useUniverseStore((state) => state.setHoveredWorld);
+  const labelRef = useRef<HTMLDivElement>(null);
+  const labelOpacity = useRef(0);
 
   const material = useDisposable(
     () =>
@@ -207,62 +227,149 @@ function Gate({
     [index, meta.accent, meta.accent2, meta.core],
   );
 
+  const spokeMaterial = useDisposable(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: GATE_VERTEX,
+        fragmentShader: SPOKE_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uColor: { value: new THREE.Color(meta.accent) },
+          uStrength: { value: 0.14 },
+        },
+      }),
+    [meta.accent],
+  );
+
+  const poolMaterial = useDisposable(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: GLOW_VERTEX,
+        fragmentShader: GLOW_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uColor: { value: new THREE.Color(meta.accent) },
+          uStrength: { value: 0.24 },
+        },
+      }),
+    [meta.accent],
+  );
+
   useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
     material.uniforms.uTime.value = state.clock.elapsedTime;
     material.uniforms.uHover.value = damp(
       material.uniforms.uHover.value,
       active ? 1 : 0,
       5,
-      Math.min(delta, 0.05),
+      dt,
     );
     material.uniforms.uFound.value = damp(
       material.uniforms.uFound.value,
       found ? 1 : 0,
       2,
-      Math.min(delta, 0.05),
+      dt,
     );
+    spokeMaterial.uniforms.uStrength.value = damp(
+      spokeMaterial.uniforms.uStrength.value,
+      active ? 0.85 : 0.16,
+      5,
+      dt,
+    );
+    poolMaterial.uniforms.uStrength.value = damp(
+      poolMaterial.uniforms.uStrength.value,
+      active ? 0.95 : 0.34,
+      5,
+      dt,
+    );
+    // Only label gates on the near side of the ring so labels never collide.
+    const camX = state.camera.position.x;
+    const camZ = state.camera.position.z;
+    const camLen = Math.max(0.001, Math.hypot(camX, camZ));
+    const align = (Math.cos(angle) * camX + Math.sin(angle) * camZ) / camLen;
+    const targetOpacity = clamp((align - 0.12) / 0.5, 0, 1);
+    labelOpacity.current = damp(labelOpacity.current, targetOpacity, 8, dt);
+    if (labelRef.current) {
+      labelRef.current.style.opacity = labelOpacity.current.toFixed(3);
+    }
   });
 
+  const spokeLength = Math.hypot(x, z);
+  const spokeMidX = x * 0.5;
+  const spokeMidZ = z * 0.5;
+  const spokeYaw = Math.atan2(-z, x);
+
   return (
-    <group position={[x, GATE_Y, z]} rotation={[0, rotationY, 0]}>
+    <>
+      <mesh
+        position={[spokeMidX, 0.04, spokeMidZ]}
+        rotation={[-Math.PI / 2, 0, spokeYaw]}
+      >
+        <planeGeometry args={[spokeLength, 0.9]} />
+        <primitive object={spokeMaterial} attach="material" />
+      </mesh>
+      <mesh position={[x, 0.035, z]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[7.2, 7.2]} />
+        <primitive object={poolMaterial} attach="material" />
+      </mesh>
+
+    <group position={[x, GATE_Y, z]} rotation={[0, rotationY, 0]} scale={1.1}>
       <mesh position={[-1.52, 0, 0]}>
-        <boxGeometry args={[0.34, 6.4, 0.62]} />
+        <boxGeometry args={[0.34, 6.8, 0.62]} />
         <meshStandardMaterial color="#0c0f14" metalness={0.88} roughness={0.26} />
       </mesh>
       <mesh position={[1.52, 0, 0]}>
-        <boxGeometry args={[0.34, 6.4, 0.62]} />
+        <boxGeometry args={[0.34, 6.8, 0.62]} />
         <meshStandardMaterial color="#0c0f14" metalness={0.88} roughness={0.26} />
       </mesh>
-      <mesh position={[0, 3.02, 0]}>
+      <mesh position={[0, 3.22, 0]}>
         <boxGeometry args={[3.5, 0.36, 0.66]} />
         <meshStandardMaterial color="#0c0f14" metalness={0.88} roughness={0.26} />
       </mesh>
-      <mesh position={[0, -3.02, 0]}>
-        <boxGeometry args={[3.7, 0.2, 0.82]} />
+      <mesh position={[0, -3.25, 0]}>
+        <boxGeometry args={[3.9, 0.2, 0.86]} />
         <meshStandardMaterial color="#090b0f" metalness={0.8} roughness={0.32} />
       </mesh>
 
       <mesh position={[-1.33, 0, 0.33]}>
-        <boxGeometry args={[0.028, 5.8, 0.03]} />
-        <meshBasicMaterial color={meta.accent} transparent opacity={active ? 0.95 : 0.5} toneMapped={false} />
+        <boxGeometry args={[0.03, 6.2, 0.03]} />
+        <meshBasicMaterial color={meta.accent} transparent opacity={active ? 1 : 0.62} toneMapped={false} />
       </mesh>
       <mesh position={[1.33, 0, 0.33]}>
-        <boxGeometry args={[0.028, 5.8, 0.03]} />
-        <meshBasicMaterial color={meta.accent} transparent opacity={active ? 0.95 : 0.5} toneMapped={false} />
+        <boxGeometry args={[0.03, 6.2, 0.03]} />
+        <meshBasicMaterial color={meta.accent} transparent opacity={active ? 1 : 0.62} toneMapped={false} />
       </mesh>
-      <mesh position={[0, 2.82, 0.34]}>
-        <boxGeometry args={[2.7, 0.02, 0.03]} />
-        <meshBasicMaterial color={meta.core} transparent opacity={active ? 0.95 : 0.42} toneMapped={false} />
+      <mesh position={[0, 3.02, 0.34]}>
+        <boxGeometry args={[2.7, 0.022, 0.03]} />
+        <meshBasicMaterial color={meta.core} transparent opacity={active ? 1 : 0.52} toneMapped={false} />
       </mesh>
 
       <mesh position={[0, 0, 0.02]}>
-        <planeGeometry args={[2.5, 5.6]} />
+        <planeGeometry args={[2.5, 5.9]} />
         <primitive object={material} attach="material" />
       </mesh>
+
+      <Html
+        position={[0, 2.55, 0.12]}
+        center
+        distanceFactor={10.5}
+        zIndexRange={[15, 0]}
+        style={{ pointerEvents: 'none' }}
+      >
+        <div ref={labelRef} className={`gate-label${active ? ' is-active' : ''}`}>
+          <span className="gate-label-num">{meta.numeral}</span>
+          <span className="gate-label-name">{meta.name}</span>
+        </div>
+      </Html>
 
       <mesh
         position={[0, 0, 0.42]}
         onPointerOver={(event) => {
+          if (performance.now() < hoverReadyAt) return;
           event.stopPropagation();
           setHoveredWorld(meta.id);
           document.body.style.cursor = 'pointer';
@@ -280,10 +387,11 @@ function Gate({
           navigateTo(meta.id);
         }}
       >
-        <planeGeometry args={[3.1, 6.3]} />
+        <planeGeometry args={[3.1, 6.5]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
     </group>
+    </>
   );
 }
 
@@ -292,14 +400,14 @@ function RadialLines() {
     const positions: number[] = [];
     for (let i = 0; i < 24; i += 1) {
       const angle = (i / 24) * Math.PI * 2;
-      const inner = i % 2 === 0 ? 7.6 : 9.2;
+      const inner = i % 2 === 0 ? 8.2 : 9.6;
       positions.push(
         Math.cos(angle) * inner,
         0.03,
         Math.sin(angle) * inner,
-        Math.cos(angle) * 12,
+        Math.cos(angle) * 12.4,
         0.03,
-        Math.sin(angle) * 12,
+        Math.sin(angle) * 12.4,
       );
     }
     const geo = new THREE.BufferGeometry();
@@ -348,6 +456,7 @@ export function NexusScene() {
   );
 
   useEffect(() => {
+    hoverReadyAt = performance.now() + 1800;
     const frame = requestAnimationFrame(() => {
       useUniverseStore.getState().markEntryStage('scene');
     });
@@ -421,7 +530,7 @@ export function NexusScene() {
       <pointLight position={[0, 4.2, 0]} intensity={45} distance={26} decay={2} color="#e8d7b4" />
 
       <mesh position={[0, -0.22, 0]}>
-        <cylinderGeometry args={[13.2, 13.6, 0.44, 96]} />
+        <cylinderGeometry args={[13.8, 14.2, 0.44, 96]} />
         <meshStandardMaterial color="#0a0c11" metalness={0.86} roughness={0.3} />
       </mesh>
       <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
@@ -448,36 +557,40 @@ export function NexusScene() {
         />
       ))}
 
-      <group position={[0, 2.75, 0]}>
+      <group position={[0, 2.95, 0]}>
         <mesh position={[0, 0, -0.15]}>
-          <planeGeometry args={[6.4, 6.4]} />
+          <planeGeometry args={[8.4, 8.4]} />
           <primitive object={glowMaterial} attach="material" />
         </mesh>
         <mesh rotation={[0, 0, 0]}>
-          <torusGeometry args={[1.25, 0.036, 16, 180]} />
+          <torusGeometry args={[1.55, 0.042, 16, 200]} />
           <meshStandardMaterial
             color="#dfe1e2"
             metalness={1}
-            roughness={0.2}
-            emissive="#8f7c5c"
-            emissiveIntensity={allFound ? 1.4 : 0.55}
+            roughness={0.18}
+            emissive="#a68d60"
+            emissiveIntensity={allFound ? 1.5 : 0.7}
           />
         </mesh>
         <mesh rotation={[0, 0, Math.PI / 2]}>
-          <torusGeometry args={[0.82, 0.014, 10, 140]} />
+          <torusGeometry args={[1.08, 0.016, 10, 160]} />
           <meshBasicMaterial
             color={allFound ? '#f4ead6' : '#9fb2c9'}
             transparent
-            opacity={allFound ? 0.9 : 0.45}
+            opacity={allFound ? 0.95 : 0.55}
             toneMapped={false}
           />
         </mesh>
+        <mesh rotation={[Math.PI / 2.6, 0.4, 0]}>
+          <torusGeometry args={[1.95, 0.009, 8, 180]} />
+          <meshBasicMaterial color="#8ca2b8" transparent opacity={0.28} toneMapped={false} />
+        </mesh>
         <mesh>
-          <sphereGeometry args={[allFound ? 0.42 : 0.28, 32, 32]} />
+          <sphereGeometry args={[allFound ? 0.46 : 0.34, 32, 32]} />
           <meshStandardMaterial
             color="#e8d7b4"
             emissive="#c9b58c"
-            emissiveIntensity={allFound ? 2.2 : 0.55}
+            emissiveIntensity={allFound ? 2.0 : 0.85}
             roughness={0.25}
             metalness={0.3}
           />

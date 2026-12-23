@@ -37,12 +37,20 @@ varying vec3 vNormalW;
 varying vec3 vPosW;
 uniform vec3 uBase;
 uniform vec3 uRim;
+uniform float uCollapse;
 void main() {
+  vec3 n = normalize(vNormalW);
   vec3 viewDir = normalize(cameraPosition - vPosW);
-  float fres = pow(1.0 - clamp(dot(normalize(vNormalW), viewDir), 0.0, 1.0), 2.4);
-  vec3 col = uBase;
-  col += uRim * fres * 1.25;
-  col += vec3(0.018, 0.024, 0.034) * smoothstep(-2.2, 3.2, vPosW.y);
+  float ndv = clamp(dot(n, viewDir), 0.0, 1.0);
+  float fres = pow(1.0 - ndv, 3.0);
+  vec3 lightDir = normalize(vec3(0.22, 0.86, 0.48));
+  vec3 halfDir = normalize(lightDir + viewDir);
+  float spec = pow(max(dot(n, halfDir), 0.0), 46.0);
+  float streak = exp(-abs(vPosW.x - 0.32) * 2.6) * smoothstep(0.0, 5.6, vPosW.y);
+  vec3 col = uBase * (1.0 + 0.65 * smoothstep(0.2, 5.8, vPosW.y));
+  col += uRim * fres * 0.9;
+  col += vec3(0.56, 0.68, 0.82) * (spec * 0.55 + streak * 0.045);
+  col += uRim * uCollapse * 0.04 * smoothstep(0.5, 3.0, vPosW.y);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -68,9 +76,13 @@ void main() {
   float d = length(p);
   float glow = exp(-d * 0.105);
   float horizon = exp(-abs(p.y + 1.5) * 0.55) * exp(-abs(p.x) * 0.085);
+  // Reflection of the ring on the dark plane; flattens with the collapse.
+  float ringR = length(vec2(p.x, (p.y + 0.6) * 1.65));
+  float ringLine = exp(-abs(ringR - 3.1) * 6.5);
   float n = fbm(p * 0.24 + vec2(uTime * 0.012, 0.0));
   vec3 col = vec3(0.008, 0.011, 0.017);
-  col += uAccent * glow * 0.11;
+  col += uAccent * glow * 0.14;
+  col += uAccent * ringLine * (0.22 + uCollapse * 0.32) * (0.75 + 0.25 * n);
   col += uAccent * horizon * (0.26 + uCollapse * 0.34) * (0.65 + 0.35 * n);
   col += vec3(0.02, 0.026, 0.038) * n * 0.24;
   col *= smoothstep(78.0, 9.0, d);
@@ -126,6 +138,7 @@ uniform vec2 uPointer;
 uniform float uGravity;
 uniform float uCollapse;
 varying float vSeed;
+varying float vFade;
 void main() {
   vSeed = aSeed;
   vec3 p = position;
@@ -140,32 +153,35 @@ void main() {
   p.x += sin(uTime * 1.1 + p.y * 2.2 + aSeed * 6.0) * 0.22 * uCollapse;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (175.0 / -mv.z), 1.0, 7.0);
+  gl_PointSize = clamp(aSize * uPixelRatio * (200.0 / -mv.z), 2.0, 18.0);
+  vFade = smoothstep(2.0, 5.5, -mv.z) * smoothstep(32.0, 12.0, -mv.z);
 }
 `;
 
 const DUST_FRAGMENT = /* glsl */ `
 precision highp float;
 varying float vSeed;
+varying float vFade;
 uniform float uTime;
 uniform float uCollapse;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
   float d = length(c);
   if (d > 0.5) discard;
-  float a = smoothstep(0.5, 0.0, d);
-  vec3 cool = vec3(0.42, 0.55, 0.68);
-  vec3 warm = vec3(0.88, 0.9, 0.93);
-  vec3 col = mix(cool, warm, smoothstep(0.35, 0.92, vSeed));
+  float a = pow(smoothstep(0.5, 0.0, d), 2.3);
+  vec3 cool = vec3(0.4, 0.56, 0.72);
+  vec3 warm = vec3(0.86, 0.9, 0.96);
+  vec3 col = mix(cool, warm, smoothstep(0.45, 0.95, vSeed));
   col = mix(col, warm, uCollapse * 0.4);
-  float twinkle = 0.6 + 0.4 * sin(uTime * 0.7 + vSeed * 44.0);
-  gl_FragColor = vec4(col, a * a * 0.74 * twinkle);
+  float twinkle = 0.7 + 0.3 * sin(uTime * 0.6 + vSeed * 44.0);
+  float energy = 0.13 + uCollapse * 0.28;
+  gl_FragColor = vec4(col * (1.0 + uCollapse * 0.4), a * energy * vFade * twinkle);
 }
 `;
 
 export function VoidScene() {
   const quality = useEffectiveQuality();
-  const dustCount = quality === 'high' ? 6000 : quality === 'balanced' ? 3600 : 1600;
+  const dustCount = quality === 'high' ? 1900 : quality === 'balanced' ? 1200 : 640;
   const input = useWorldInput();
   const entrance = useEntrance(1.8);
   const report = useTelemetryReporter();
@@ -192,8 +208,9 @@ export function VoidScene() {
         vertexShader: RIM_VERTEX,
         fragmentShader: RIM_FRAGMENT,
         uniforms: {
-          uBase: { value: new THREE.Color('#0a0c11') },
+          uBase: { value: new THREE.Color('#0c1018') },
           uRim: { value: new THREE.Color('#8ea9c2') },
+          uCollapse: { value: 0 },
         },
       }),
     [],
@@ -253,11 +270,11 @@ export function VoidScene() {
     const seeds = new Float32Array(dustCount);
     const sizes = new Float32Array(dustCount);
     for (let i = 0; i < dustCount; i += 1) {
-      positions[i * 3] = (random() - 0.5) * 24;
-      positions[i * 3 + 1] = 0.1 + random() * 10.5;
-      positions[i * 3 + 2] = -10 + random() * 16;
+      positions[i * 3] = (random() - 0.5) * 16;
+      positions[i * 3 + 1] = 0.2 + random() * 9.5;
+      positions[i * 3 + 2] = -9 + random() * 13;
       seeds[i] = random();
-      sizes[i] = 1.1 + random() * 3.4;
+      sizes[i] = 1.4 + random() * 3.2;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -362,8 +379,10 @@ export function VoidScene() {
       ringRef.current.rotation.z = time * 0.04 + c * 0.12;
     }
 
+    rimMaterial.uniforms.uCollapse.value = s.collapse;
     seamMaterial.uniforms.uTime.value = time;
-    seamMaterial.uniforms.uOpen.value = s.seam;
+    // A hairline crack appears under tension, then opens fully on discovery.
+    seamMaterial.uniforms.uOpen.value = Math.max(s.collapse * 0.42, s.seam);
     floorMaterial.uniforms.uTime.value = time;
     floorMaterial.uniforms.uCollapse.value = s.collapse;
     glowMaterial.uniforms.uStrength.value = 0.28 + s.collapse * 0.2 + s.seam * 0.35;
@@ -425,7 +444,7 @@ export function VoidScene() {
         <meshBasicMaterial color="#b9c9da" transparent opacity={0.55} toneMapped={false} />
       </mesh>
       <mesh position={[0, 2.75, -1.11]}>
-        <planeGeometry args={[0.22, 4.9]} />
+        <planeGeometry args={[0.34, 5.1]} />
         <primitive object={seamMaterial} attach="material" />
       </mesh>
 

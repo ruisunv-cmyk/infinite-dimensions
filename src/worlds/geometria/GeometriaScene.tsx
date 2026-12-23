@@ -106,6 +106,44 @@ void main() {
 }
 `;
 
+const MARK_GLOW_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const MARK_GLOW_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform vec3 uColor;
+uniform float uStrength;
+void main() {
+  vec2 p = vUv - 0.5;
+  float d = length(p) * 2.0;
+  float halo = pow(max(0.0, 1.0 - d), 3.0);
+  float core = exp(-d * 16.0);
+  float alpha = clamp(halo * 0.85 + core, 0.0, 1.0) * uStrength;
+  gl_FragColor = vec4(uColor * (halo * 1.2 + core * 1.8), alpha);
+}
+`;
+
+function makeRingTicks(radius: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const total = 72;
+  for (let i = 0; i < total; i += 1) {
+    const a = (i / total) * Math.PI * 2;
+    const len = i % 6 === 0 ? 0.14 : 0.065;
+    const r0 = radius - 0.035 - len;
+    const r1 = radius - 0.035;
+    positions.push(Math.cos(a) * r0, Math.sin(a) * r0, 0, Math.cos(a) * r1, Math.sin(a) * r1, 0);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
 function Colonnade() {
   const shaftRef = useRef<THREE.InstancedMesh>(null);
   const baseRef = useRef<THREE.InstancedMesh>(null);
@@ -289,12 +327,41 @@ export function GeometriaScene() {
       new THREE.MeshStandardMaterial({
         color: '#d6dadf',
         metalness: 1,
-        roughness: 0.24,
-        emissive: '#4d5c56',
-        emissiveIntensity: 0.4,
+        roughness: 0.22,
+        emissive: '#6c8378',
+        emissiveIntensity: 0.45,
       }),
     [],
   );
+
+  const markGlowMaterials = useMemo(
+    () =>
+      RING_RADII.map(
+        () =>
+          new THREE.ShaderMaterial({
+            vertexShader: MARK_GLOW_VERTEX,
+            fragmentShader: MARK_GLOW_FRAGMENT,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            uniforms: {
+              uColor: { value: new THREE.Color('#e6c88c') },
+              uStrength: { value: 0.4 },
+            },
+          }),
+      ),
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      markGlowMaterials.forEach((m) => m.dispose());
+    },
+    [markGlowMaterials],
+  );
+
+  const tickGeometries = useMemo(() => RING_RADII.map((r) => makeRingTicks(r)), []);
+  useEffect(() => () => tickGeometries.forEach((g) => g.dispose()), [tickGeometries]);
 
   const target = useMemo(() => new THREE.Vector3(), []);
 
@@ -359,6 +426,11 @@ export function GeometriaScene() {
     ringRefs.current.forEach((ring, index) => {
       if (!ring) return;
       ring.rotation.z = RING_SPEEDS[index] * (s.t - T_GOAL) + s.solved * 0.04 * Math.sin(time * 0.5 + index);
+      const angle = angles[index];
+      const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
+      const proximity = clamp(1 - Math.abs(wrapped) / 1.35, 0, 1);
+      markGlowMaterials[index].uniforms.uStrength.value =
+        0.34 + proximity * 0.9 + s.solved * 0.55 + 0.06 * Math.sin(time * 1.4 + index * 2);
     });
 
     ringMaterial.emissiveIntensity = 0.35 + (alignedCount / 3) * 0.3 + s.solved * 1.5;
@@ -468,16 +540,29 @@ export function GeometriaScene() {
             }}
           >
             <mesh>
-              <torusGeometry args={[radius, 0.034 - index * 0.004, 16, 200]} />
+              <torusGeometry args={[radius, 0.03 - index * 0.004, 16, 220]} />
               <primitive object={ringMaterial} attach="material" />
             </mesh>
-            <mesh position={[0, radius, 0]}>
-              <boxGeometry args={[0.13, 0.36, 0.13]} />
-              <meshBasicMaterial color="#e6d2a8" toneMapped={false} />
-            </mesh>
+            <lineSegments geometry={tickGeometries[index]}>
+              <lineBasicMaterial color="#c7d6cc" transparent opacity={0.32} depthWrite={false} />
+            </lineSegments>
+            <group position={[0, radius, 0]}>
+              <mesh position={[0, 0, 0.02]}>
+                <octahedronGeometry args={[0.12, 0]} />
+                <meshBasicMaterial color="#fff3d4" toneMapped={false} />
+              </mesh>
+              <mesh scale={[1, 2.4, 1]} position={[0, 0, 0.01]}>
+                <boxGeometry args={[0.048, 0.1, 0.048]} />
+                <meshBasicMaterial color="#e8c987" toneMapped={false} />
+              </mesh>
+              <mesh>
+                <planeGeometry args={[1.35, 1.35]} />
+                <primitive object={markGlowMaterials[index]} attach="material" />
+              </mesh>
+            </group>
             <mesh position={[0, -radius, 0]}>
-              <boxGeometry args={[0.05, 0.16, 0.05]} />
-              <meshBasicMaterial color="#a9c6b6" transparent opacity={0.5} toneMapped={false} />
+              <boxGeometry args={[0.035, 0.14, 0.035]} />
+              <meshBasicMaterial color="#a9c6b6" transparent opacity={0.45} toneMapped={false} />
             </mesh>
           </group>
         ))}
