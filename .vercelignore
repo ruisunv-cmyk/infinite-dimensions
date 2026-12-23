@@ -1,0 +1,8 @@
+# Keeps local-only and non-runtime files out of deployment uploads.
+.workbuddy-ai
+docs
+AGENTS.md
+README.md
+next-env.d.ts
+*.tsbuildinfo
+.env*.local

@@ -1,0 +1,30 @@
+'use client';
+
+import { Bloom, EffectComposer, Noise, Vignette } from '@react-three/postprocessing';
+import { useEffectiveQuality } from '@/state/settingsStore';
+import { useUniverseStore } from '@/state/universeStore';
+
+export function WorldEffects() {
+  const quality = useEffectiveQuality();
+  const world = useUniverseStore((state) => state.displayedWorld);
+
+  if (quality === 'low') return null;
+
+  const isLuminous = world === 'beyond' || world === 'nexus' || world === 'threshold';
+  const bloomIntensity =
+    quality === 'high' ? (isLuminous ? 0.95 : 0.72) : isLuminous ? 0.6 : 0.48;
+
+  return (
+    <EffectComposer multisampling={0} enableNormalPass={false}>
+      <Bloom
+        intensity={bloomIntensity}
+        luminanceThreshold={0.42}
+        luminanceSmoothing={0.28}
+        mipmapBlur
+        radius={0.72}
+      />
+      <Noise opacity={quality === 'high' ? 0.028 : 0.018} />
+      <Vignette eskil={false} offset={0.22} darkness={0.72} />
+    </EffectComposer>
+  );
+}
