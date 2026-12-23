@@ -20,12 +20,42 @@ WebGL canvas holds every scene; the interface around it is editorial, quiet and 
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
-npm run build      # static-first production build
-npm run start
+npm run dev        # http://localhost:3000 (dev server, any base path)
+npm run build      # static export to ./out — no Node server needed
+npm run preview    # serve ./out the way GitHub Pages does (after building with a base path)
 npm run typecheck
 npm run lint
 ```
+
+To preview the exact GitHub Pages build locally:
+
+```bash
+# Git Bash / macOS / Linux — the base path must be set at build time
+NEXT_PUBLIC_BASE_PATH=/infinite-dimensions npm run build
+npm run preview    # http://localhost:4173/infinite-dimensions/
+```
+
+(There is no `next start` any more: `output: 'export'` produces static files only.)
+
+## Deployment (GitHub Pages)
+
+The site is published for free with GitHub Pages — no Vercel or other host required.
+
+- `.github/workflows/deploy-pages.yml` builds the site on every push to `main` and deploys `./out`
+  with the official Pages actions (`configure-pages` → `upload-pages-artifact` → `deploy-pages`).
+- `next.config.ts` uses `output: 'export'`, so the build is plain HTML/CSS/JS. The workflow passes the
+  Pages base path (`/infinite-dimensions` for a project site, empty for a user site or custom domain)
+  as `NEXT_PUBLIC_BASE_PATH`; `next.config.ts` applies it as `basePath`, and `src/lib/navigation.ts`
+  prefixes `history.pushState` URLs with the same value. `<Link>` and `usePathname()` handle it
+  automatically.
+- **One-time repository setting:** Settings → Pages → Build and deployment → Source =
+  **GitHub Actions**. (The repository must be public on the free plan.)
+- Live URL: <https://ruisunv-cmyk.github.io/infinite-dimensions/>
+- Deep links work because every route is exported as its own HTML file (`/nexus` → `nexus.html`,
+  `/worlds/void` → `worlds/void.html`); unknown paths are served `404.html`, which opens the
+  "Signal lost" page in the reading layer. `public/.nojekyll` is shipped so no file is post-processed.
+- Pushing to `main` redeploys automatically; the workflow can also be run manually from the Actions
+  tab.
 
 ## Controls
 
@@ -94,5 +124,8 @@ Next.js 16 (App Router, Turbopack) · React 19 · TypeScript (strict) · React T
 ## Notes
 
 - `three` is pinned to `0.187.x` because `postprocessing@6.39` requires `< 0.188.0`.
-- All routes are statically prerendered (`/`, `/nexus`, `/archive`, six `/worlds/[world]` pages).
+- All routes are statically prerendered and exported (`/`, `/nexus`, `/archive`, six
+  `/worlds/[world]` pages, plus `404.html`).
+- Unknown routes render the 404 page inside the reading layer, so a mistyped or stale URL always
+  explains itself instead of silently landing on the Threshold.
 - `docs/architecture-proposal.md` holds the original architecture proposal and design rationale.

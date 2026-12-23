@@ -181,6 +181,16 @@ export function pathForScene(scene: SceneId): string {
   return WORLDS[scene].path;
 }
 
+/**
+ * True for routes that match no scene (the 404 page). `sceneFromPath` falls
+ * back to 'threshold' for anything unknown, so the root path is excluded here.
+ */
+export function isUnknownPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/' || clean === '/nexus' || clean === '/archive') return false;
+  return sceneFromPath(clean) === 'threshold';
+}
+
 export function isWorldId(value: string): value is WorldId {
   return Object.prototype.hasOwnProperty.call(WORLDS, value);
 }

@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { audioEngine } from '@/audio/AudioEngine';
-import { sceneFromPath } from '@/content/worlds';
+import { isUnknownPath, sceneFromPath } from '@/content/worlds';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 import { Chrome } from '@/ui/Chrome';
@@ -33,12 +33,21 @@ export function ExperienceRoot({ children }: { children: ReactNode }) {
       if (pathname === '/archive') {
         state.initializeScene('nexus');
         state.openArchiveFromRoute();
+      } else if (isUnknownPath(pathname)) {
+        // The 404 page lives in the reading layer; reveal it instead of
+        // dropping the visitor onto the Threshold with no explanation.
+        state.initializeScene('threshold');
+        state.setReadingMode(true);
       } else {
         state.initializeScene(sceneFromPath(pathname));
       }
       return;
     }
 
+    if (isUnknownPath(pathname)) {
+      state.setReadingMode(true);
+      return;
+    }
     if (pathname === '/archive') {
       if (!state.archiveOpen) state.openArchiveFromRoute();
       return;
