@@ -41,7 +41,13 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'infinite-dimensions-settings',
-      version: 1,
+      version: 2,
+      migrate: (persistedState) => ({
+        ...(persistedState as Partial<SettingsState>),
+        // The previous version stored the procedural sound toggle. Start
+        // the new music player muted so playback always follows a user click.
+        soundEnabled: false,
+      }),
       partialize: (state) => ({
         qualityMode: state.qualityMode,
         soundEnabled: state.soundEnabled,
