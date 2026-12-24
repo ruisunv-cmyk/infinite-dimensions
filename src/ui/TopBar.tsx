@@ -7,6 +7,7 @@ import { navigateTo } from '@/lib/navigation';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 import type { QualityMode } from '@/types/universe';
+import { WordmarkType } from '@/ui/WordmarkType';
 
 const QUALITY_OPTIONS: Array<{ value: QualityMode; label: string; note: string }> = [
   { value: 'auto', label: 'Auto', note: 'Adapts to frame time' },
@@ -49,7 +50,11 @@ export function TopBar() {
         aria-label="Infinite Dimensions — return to Threshold"
       >
         <span className="wordmark-glyph" aria-hidden="true" />
-        <span className="wordmark-text">Infinite Dimensions</span>
+        <span className="wordmark-type-wrap">
+          <WordmarkType />
+          <WordmarkType compact />
+        </span>
+        <span className="sr-only">Infinite Dimensions</span>
       </button>
 
       <div className="topbar-location mono" aria-live="polite">

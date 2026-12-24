@@ -363,10 +363,13 @@ p {
 }
 
 .entry-brand {
-  font-family: var(--font-display);
-  font-size: 1.08rem;
-  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
   color: var(--silver);
+}
+
+.entry-brand .wordmark-type {
+  height: 12px;
 }
 
 .entry-top-meta {
@@ -533,11 +536,28 @@ p {
   border-color: var(--champagne);
 }
 
-.wordmark-text {
-  font-family: var(--font-display);
-  font-size: 1.12rem;
-  letter-spacing: 0.015em;
-  line-height: 1;
+.wordmark {
+  transition: color 0.35s ease;
+}
+
+.wordmark:hover {
+  color: #f2e3c2;
+}
+
+.wordmark-type-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wordmark-type {
+  display: block;
+  height: 13px;
+  width: auto;
+  flex: none;
+}
+
+.wordmark-type-compact {
+  display: none;
 }
 
 .topbar-location {
@@ -2557,8 +2577,8 @@ html:not(.js) .reading-layer {
     letter-spacing: 0.04em;
   }
 
-  .wordmark-text {
-    font-size: 1rem;
+  .wordmark-type {
+    height: 11.5px;
   }
 
   .modal-backdrop {
@@ -2622,6 +2642,10 @@ html:not(.js) .reading-layer {
   .wordmark-glyph {
     width: 13px;
     height: 13px;
+  }
+
+  .wordmark {
+    gap: 0.58rem;
   }
 
   .entry-actions {
@@ -2911,8 +2935,8 @@ html:not(.js) .reading-layer {
     letter-spacing: 0.1em;
   }
 
-  .topbar-threshold .wordmark-text {
-    font-size: 0.96rem;
+  .topbar-threshold .wordmark-type {
+    height: 11.5px;
   }
 
   .th-approach {
@@ -2938,7 +2962,6 @@ html:not(.js) .reading-layer {
     animation: none !important;
   }
 }
-
 
 /* Persistent bottom-right music toggle */
 .ambient-player-toggle {
@@ -3003,4 +3026,15 @@ html:not(.js) .reading-layer {
 }
 @media (prefers-reduced-motion: reduce) {
   .ambient-player-bars i { animation: none; }
+}
+
+@media (max-width: 640px) {
+  .topbar .wordmark-type-wrap .wordmark-type:not(.wordmark-type-compact) {
+    display: none;
+  }
+
+  .topbar .wordmark-type-wrap .wordmark-type-compact {
+    display: block;
+    height: 9.5px;
+  }
 }

@@ -2,6 +2,7 @@
 
 import { motion } from 'framer-motion';
 import { audioEngine } from '@/audio/AudioEngine';
+import { WordmarkType } from '@/ui/WordmarkType';
 import { useSettingsStore } from '@/state/settingsStore';
 import {
   selectEntryProgress,
@@ -53,7 +54,10 @@ export function EntryGate() {
       <div className="entry-scrim" aria-hidden="true" />
 
       <header className="entry-top">
-        <span className="entry-brand">Infinite Dimensions</span>
+        <span className="entry-brand">
+          <WordmarkType />
+          <span className="sr-only">Infinite Dimensions</span>
+        </span>
         <span className="mono entry-top-meta">MMXXVI · An interactive universe</span>
       </header>
 
