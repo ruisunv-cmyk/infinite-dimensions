@@ -12,6 +12,10 @@ export function WorldEffects() {
   // Homepage has its own bespoke lensing, refraction and restrained-bloom pipeline.
   if (world === 'threshold') return <ThresholdPostEffects />;
 
+  // Fractal Worlds keeps crisp raw stipple output (no bloom / tone-mapping haze)
+  // on every tier so its blue star-cluster lattice never washes into violet.
+  if (world === 'fractal-worlds') return null;
+
   if (quality === 'low') return null;
 
   const isLuminous = world === 'beyond' || world === 'nexus';

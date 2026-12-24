@@ -15,7 +15,6 @@ import {
   useWorldInput,
 } from '@/three/hooks';
 import { useDisposable } from '@/three/useDisposable';
-import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 
 const FRACTAL_VERTEX = /* glsl */ `
@@ -174,7 +173,6 @@ void main() {
 `;
 
 export function FractalScene() {
-  const quality = useEffectiveQuality();
   const input = useWorldInput();
   const reducedMotion = usePrefersReducedMotion();
   const report = useTelemetryReporter();
@@ -193,9 +191,11 @@ export function FractalScene() {
     tension: -1,
   });
 
-  const steps = quality === 'high' ? 64 : quality === 'balanced' ? 44 : 26;
-  const iterations = quality === 'high' ? 8 : quality === 'balanced' ? 6 : 4;
-  const dpr = quality === 'high' ? 1.15 : quality === 'balanced' ? 0.85 : 0.55;
+  // Fixed stipple raymarch signature across every quality tier so Auto / High /
+  // Balanced render the same deep-blue star-cluster lattice instead of solid violet.
+  const steps = 26;
+  const iterations = 4;
+  const dpr = 0.58;
 
   const material = useDisposable(
     () =>
