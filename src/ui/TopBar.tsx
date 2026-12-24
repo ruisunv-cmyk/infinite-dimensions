@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { audioEngine } from '@/audio/AudioEngine';
 import { SCENES, WORLDS } from '@/content/worlds';
 import { navigateTo } from '@/lib/navigation';
 import { useSettingsStore } from '@/state/settingsStore';
@@ -20,8 +19,6 @@ export function TopBar() {
   const displayedWorld = useUniverseStore((state) => state.displayedWorld);
   const openIndex = useUniverseStore((state) => state.openIndex);
   const setReadingMode = useUniverseStore((state) => state.setReadingMode);
-  const soundEnabled = useSettingsStore((state) => state.soundEnabled);
-  const setSoundEnabled = useSettingsStore((state) => state.setSoundEnabled);
   const qualityMode = useSettingsStore((state) => state.qualityMode);
   const setQualityMode = useSettingsStore((state) => state.setQualityMode);
   const [qualityOpen, setQualityOpen] = useState(false);
@@ -43,17 +40,6 @@ export function TopBar() {
         ? SCENES.nexus.name
         : `${WORLDS[displayedWorld].numeral} / ${WORLDS[displayedWorld].name}`;
 
-  const toggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    if (next) {
-      void audioEngine.enable();
-      audioEngine.ping(392, 0.04, 1.6);
-    } else {
-      audioEngine.disable();
-    }
-  };
-
   return (
     <header className={`topbar${displayedWorld === 'threshold' ? ' topbar-threshold' : ''}`}>
       <button
@@ -74,20 +60,6 @@ export function TopBar() {
       <nav className="topbar-controls" aria-label="Experience controls">
         <button type="button" className="top-btn" onClick={openIndex}>
           Index
-        </button>
-        <button
-          type="button"
-          className={`top-btn${soundEnabled ? ' is-on' : ''}`}
-          onClick={toggleSound}
-          aria-pressed={soundEnabled}
-          title="Toggle sound (M)"
-        >
-          <span className="sound-bars" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          {soundEnabled ? 'Sound on' : 'Sound off'}
         </button>
 
         <div className="quality-wrap" ref={qualityRef}>
