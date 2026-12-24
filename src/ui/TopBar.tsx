@@ -55,7 +55,7 @@ export function TopBar() {
   };
 
   return (
-    <header className="topbar">
+    <header className={`topbar${displayedWorld === 'threshold' ? ' topbar-threshold' : ''}`}>
       <button
         type="button"
         className="wordmark"

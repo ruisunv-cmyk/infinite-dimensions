@@ -3,435 +3,370 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { NOISE_2D } from '@/three/glsl';
+import { navigateTo } from '@/lib/navigation';
+import { audioEngine } from '@/audio/AudioEngine';
 import {
   clamp,
   damp,
+  easeInOutCubic,
   easeOutCubic,
   lerp,
-  seededRandom,
-  useEntrance,
+  usePrefersReducedMotion,
   useWorldInput,
 } from '@/three/hooks';
-import { useDisposable } from '@/three/useDisposable';
 import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
+import {
+  CORE_POS,
+  createThresholdUniforms,
+  resetThresholdController,
+  startThresholdPassage,
+  thresholdController,
+} from './thresholdController';
+import { MonumentalArchitecture } from './Architecture';
+import { OrganicMatter } from './OrganicMatter';
+import { Atmosphere } from './Atmosphere';
 
-const SEAM_X = 1.9;
-const RING_Y = 3.35;
+const INTRO_DURATION = 5.1;
 
-const SEAM_VERTEX = /* glsl */ `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}
-`;
-
-const SEAM_FRAGMENT = /* glsl */ `
-precision highp float;
-varying vec2 vUv;
-uniform float uTime;
-uniform float uApproach;
-uniform float uSpread;
-uniform float uIntensity;
-uniform vec3 uAccent;
-uniform vec3 uCore;
-${NOISE_2D}
-void main() {
-  vec2 p = vUv - 0.5;
-  float core = exp(-abs(p.x) * uSpread);
-  float halo = exp(-abs(p.x) * uSpread * 0.2) * 0.55;
-  float vertical = smoothstep(0.5, 0.06, abs(p.y));
-  float breathe = 0.84 + 0.16 * sin(uTime * 0.42);
-  float n = fbm(vec2(p.x * 7.0 + uTime * 0.05, p.y * 3.5 - uTime * 0.07));
-  float streak = smoothstep(0.3, 0.85, n) * exp(-abs(p.x) * uSpread * 0.55) * 0.42;
-  vec3 col = uAccent * halo * 0.75 + uCore * (core * 1.15 + streak);
-  float alpha = clamp((core * 0.9 + halo * 0.5 + streak) * vertical * breathe, 0.0, 1.0);
-  alpha *= 0.82 + uApproach * 0.18;
-  gl_FragColor = vec4(col * uIntensity * (1.0 + uApproach * 0.55), alpha);
-}
-`;
-
-const FLOOR_VERTEX = /* glsl */ `
-varying vec3 vWorld;
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * world;
-}
-`;
-
-const FLOOR_FRAGMENT = /* glsl */ `
-precision highp float;
-varying vec3 vWorld;
-uniform float uTime;
-uniform float uApproach;
-uniform vec3 uAccent;
-uniform vec3 uCore;
-${NOISE_2D}
-void main() {
-  vec2 p = vWorld.xz;
-  float dx = p.x - 1.9;
-  float dz = p.y + 8.5;
-  float lineGlow = exp(-abs(dx) * 0.42) * exp(-abs(dz) * 0.1);
-  float pool = exp(-length(vec2(dx * 0.7, (p.y + 2.0) * 0.3)) * 0.17);
-  float n = fbm(p * 0.35 + vec2(uTime * 0.015, 0.0));
-  vec3 col = vec3(0.011, 0.014, 0.021);
-  col += uAccent * lineGlow * 0.52 * (0.8 + 0.2 * n);
-  col += uCore * lineGlow * 0.14;
-  col += vec3(0.025, 0.034, 0.05) * pool * (0.7 + 0.3 * n);
-  col += vec3(0.02, 0.026, 0.036) * smoothstep(0.55, 0.95, n) * 0.35;
-  float dist = length(p);
-  float fade = smoothstep(95.0, 12.0, dist);
-  col *= fade;
-  col *= 0.9 + uApproach * 0.35;
-  gl_FragColor = vec4(col, 1.0);
-}
-`;
-
-const DUST_VERTEX = /* glsl */ `
-attribute float aSeed;
-attribute float aSize;
-uniform float uTime;
-uniform float uPixelRatio;
-uniform float uApproach;
-varying float vSeed;
-void main() {
-  vSeed = aSeed;
-  vec3 p = position;
-  p.x += sin(uTime * 0.1 + aSeed * 21.0) * 0.6;
-  p.z += cos(uTime * 0.08 + aSeed * 15.0) * 0.45;
-  p.y = mod(p.y + uTime * 0.09 + 5.0, 14.0) - 5.0;
-  p.x += (p.x - 1.9) * 0.035 * uApproach;
-  vec4 mv = modelViewMatrix * vec4(p, 1.0);
-  gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (190.0 / -mv.z), 1.0, 8.0);
-}
-`;
-
-const DUST_FRAGMENT = /* glsl */ `
-precision highp float;
-varying float vSeed;
-uniform float uTime;
-uniform vec3 uAccent;
-uniform vec3 uCore;
-void main() {
-  vec2 c = gl_PointCoord - 0.5;
-  float d = length(c);
-  if (d > 0.5) discard;
-  float a = smoothstep(0.5, 0.0, d);
-  vec3 col = mix(uAccent, uCore, smoothstep(0.25, 0.92, vSeed));
-  float twinkle = 0.6 + 0.4 * sin(uTime * 0.75 + vSeed * 48.0);
-  gl_FragColor = vec4(col, a * a * 0.72 * twinkle);
-}
-`;
-
-function DustField({ count }: { count: number }) {
-  const geometry = useMemo(() => {
-    const random = seededRandom(1907);
-    const positions = new Float32Array(count * 3);
-    const seeds = new Float32Array(count);
-    const sizes = new Float32Array(count);
-    for (let i = 0; i < count; i += 1) {
-      positions[i * 3] = (random() - 0.5) * 28 + 1.5;
-      positions[i * 3 + 1] = random() * 13 - 4;
-      positions[i * 3 + 2] = random() * 22 - 16;
-      seeds[i] = random();
-      sizes[i] = 1.2 + random() * 3.6;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    return geo;
-  }, [count]);
-
-  useEffect(() => () => geometry.dispose(), [geometry]);
-
-  const material = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: DUST_VERTEX,
-        fragmentShader: DUST_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        uniforms: {
-          uTime: { value: 0 },
-          uPixelRatio: { value: 1.4 },
-          uApproach: { value: 0 },
-          uAccent: { value: new THREE.Color('#8ea9c2') },
-          uCore: { value: new THREE.Color('#efe9dc') },
-        },
-      }),
-    [],
-  );
-
-  useFrame((state, delta) => {
-    material.uniforms.uTime.value += delta;
-    material.uniforms.uPixelRatio.value = state.gl.getPixelRatio();
-  });
-
-  return (
-    <points geometry={geometry} frustumCulled={false}>
-      <primitive object={material} attach="material" />
-    </points>
-  );
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
-function FloatingSlabs() {
-  const group = useRef<THREE.Group>(null);
-  const slabs = useMemo(() => {
-    const random = seededRandom(77);
-    return Array.from({ length: 8 }, (_, index) => ({
-      position: [
-        (random() - 0.5) * 14 + 1.9,
-        1.2 + random() * 7.5,
-        -7.5 + random() * 6,
-      ] as [number, number, number],
-      scale: [0.35 + random() * 0.7, 0.08 + random() * 0.14, 0.35 + random() * 0.6] as [
-        number,
-        number,
-        number,
-      ],
-      rotation: [random() * 0.8 - 0.4, random() * Math.PI, random() * 0.5 - 0.25] as [
-        number,
-        number,
-        number,
-      ],
-      phase: index * 0.9 + random() * 2,
-      speed: 0.12 + random() * 0.12,
-    }));
-  }, []);
-
-  useFrame((state) => {
-    if (!group.current) return;
-    const t = state.clock.elapsedTime;
-    group.current.children.forEach((child, index) => {
-      const data = slabs[index];
-      child.position.y = data.position[1] + Math.sin(t * data.speed + data.phase) * 0.35;
-      child.rotation.y = data.rotation[1] + t * 0.04 * (index % 2 === 0 ? 1 : -1);
-    });
-  });
-
-  return (
-    <group ref={group}>
-      {slabs.map((slab, index) => (
-        <mesh
-          key={index}
-          position={slab.position}
-          rotation={slab.rotation}
-          scale={slab.scale}
-        >
-          <boxGeometry args={[1, 1, 1]} />
-          <meshStandardMaterial
-            color={index % 3 === 0 ? '#8e8a80' : '#161a21'}
-            metalness={0.92}
-            roughness={0.24}
-            emissive={index % 3 === 0 ? '#3a3326' : '#000000'}
-            emissiveIntensity={0.55}
-          />
-        </mesh>
-      ))}
-    </group>
+function bezier2(out: THREE.Vector3, p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, t: number): void {
+  const inv = 1 - t;
+  out.set(
+    inv * inv * p0.x + 2 * inv * t * p1.x + t * t * p2.x,
+    inv * inv * p0.y + 2 * inv * t * p1.y + t * t * p2.y,
+    inv * inv * p0.z + 2 * inv * t * p1.z + t * t * p2.z,
   );
 }
 
 export function ThresholdScene() {
   const quality = useEffectiveQuality();
   const input = useWorldInput();
-  const entrance = useEntrance(2.1);
-  const { camera } = useThree();
+  const reducedMotion = usePrefersReducedMotion();
+  const { camera, gl } = useThree();
 
-  const smooth = useRef({ nx: 0, ny: 0, approach: 0 });
-  const target = useMemo(() => new THREE.Vector3(), []);
-
-  const seamOuter = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: SEAM_VERTEX,
-        fragmentShader: SEAM_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uTime: { value: 0 },
-          uApproach: { value: 0 },
-          uSpread: { value: 2.6 },
-          uIntensity: { value: 0.52 },
-          uAccent: { value: new THREE.Color('#6c8ca6') },
-          uCore: { value: new THREE.Color('#c9b58c') },
-        },
-      }),
+  const shared = useMemo(() => createThresholdUniforms(), []);
+  const dragRigRef = useRef<THREE.Group>(null);
+  const isCoarse = useMemo(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
     [],
   );
 
-  const seamInner = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: SEAM_VERTEX,
-        fragmentShader: SEAM_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uTime: { value: 0 },
-          uApproach: { value: 0 },
-          uSpread: { value: 7.0 },
-          uIntensity: { value: 1.55 },
-          uAccent: { value: new THREE.Color('#c9b58c') },
-          uCore: { value: new THREE.Color('#f4efe4') },
-        },
-      }),
-    [],
-  );
-
-  const floorMaterial = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: FLOOR_VERTEX,
-        fragmentShader: FLOOR_FRAGMENT,
-        uniforms: {
-          uTime: { value: 0 },
-          uApproach: { value: 0 },
-          uAccent: { value: new THREE.Color('#6c8ca6') },
-          uCore: { value: new THREE.Color('#d9c7a4') },
-        },
-      }),
-    [],
-  );
-
-  const dustCount = quality === 'high' ? 2800 : quality === 'balanced' ? 1700 : 800;
+  const sim = useRef({
+    mountPerf: 0,
+    introAccum: 0,
+    skipRamp: 0,
+    approach: 0,
+    overScroll: 0,
+    holdApproach: 0,
+    nx: 0,
+    ny: 0,
+    prevNx: 0,
+    prevNy: 0,
+    pointerEnergy: 0,
+    turnX: 0,
+    turnY: 0,
+    targetTurnX: 0,
+    targetTurnY: 0,
+    velX: 0,
+    velY: 0,
+    prevDown: false,
+    prevEnter: false,
+    wasPassageActive: false,
+    passageSoundMid: false,
+    tension: -1,
+    passageStartCam: new THREE.Vector3(0, 2, 13),
+    passageMid: new THREE.Vector3(),
+    passageEnd: new THREE.Vector3(),
+    normalCamPos: new THREE.Vector3(),
+    recoverFrom: new THREE.Vector3(),
+    recoverLookFrom: new THREE.Vector3(),
+    recoverLook: new THREE.Vector3(),
+    recoverT: 0,
+    prePassageApproach: 0,
+    normalLook: new THREE.Vector3(),
+    lookTarget: new THREE.Vector3(),
+    unproject: new THREE.Vector3(),
+    dir: new THREE.Vector3(),
+    projected: new THREE.Vector3(),
+  });
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       useUniverseStore.getState().markEntryStage('scene');
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      resetThresholdController();
+    };
+  }, []);
+
+  // Escape aborts a passage cleanly before the transition veil commits.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && thresholdController.passageActive && !thresholdController.passageNavigated) {
+        thresholdController.passageActive = false;
+        thresholdController.passageCancelRequested = true;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
-    const time = state.clock.elapsedTime;
+    const s = sim.current;
+    const c = thresholdController;
+    const nowPerf = performance.now();
+    if (s.mountPerf === 0) {
+      s.mountPerf = nowPerf;
+      c.introStartPerf = nowPerf;
+    }
+
+    const motionReduced = reducedMotion.current;
+    const timeScale = motionReduced ? 0.35 : 1;
+    shared.uTime.value += dt * timeScale;
+    shared.uPixelRatio.value = gl.getPixelRatio();
+
     const inp = input.current;
-    const s = smooth.current;
 
-    const approachInput = inp.wheel * 0.00085 - inp.dy * 0.0022;
-    s.approach = clamp(s.approach + approachInput, 0, 1);
-    if (inp.keys.has('arrowup') || inp.keys.has('w')) s.approach = clamp(s.approach + dt * 0.45, 0, 1);
-    if (inp.keys.has('arrowdown') || inp.keys.has('s')) s.approach = clamp(s.approach - dt * 0.45, 0, 1);
-    inp.wheel = 0;
-    inp.dx = 0;
-    inp.dy = 0;
-    inp.tap = 0;
+    // --- Opening sequence (wall-clock anchored, skippable by immediate interaction) ---
+    const wallSeconds = (nowPerf - s.mountPerf) / 1000;
+    const duration = motionReduced ? 1.2 : INTRO_DURATION;
+    s.introAccum = Math.min(1, s.introAccum + dt / duration);
+    if (inp.down || Math.abs(inp.wheel) > 0) {
+      if (wallSeconds < duration) c.introSkipRequested = true;
+    }
+    if (c.introSkipRequested && wallSeconds > 0.35) {
+      s.skipRamp = damp(s.skipRamp, 1, 7.5, dt);
+    }
+    const intro = clamp(Math.max(s.introAccum, (wallSeconds / duration) * 0.9, s.skipRamp), 0, 1);
+    shared.uIntro.value = intro;
+    shared.uLight.value = smoothstep01(0.13, 0.54, intro);
+    shared.uOrganic.value = smoothstep01(0.3, 0.88, intro);
 
-    s.nx = damp(s.nx, inp.nx, 2.2, dt);
-    s.ny = damp(s.ny, inp.ny, 2.2, dt);
+    // --- Passage sequence ---
+    if (c.passageActive && !s.wasPassageActive) {
+      s.passageStartCam.copy(camera.position);
+      s.prePassageApproach = s.approach;
+      s.recoverT = 0;
+      s.passageSoundMid = false;
+      audioEngine.ping(98, 0.085, 3.6);
+      audioEngine.ping(196, 0.045, 3.0);
+    }
+    s.wasPassageActive = c.passageActive;
 
-    const e = easeOutCubic(entrance.current);
-    const z = lerp(11.2 - s.approach * 4.2 + 4.8, 11.2 - s.approach * 4.2, e);
-    const x = s.nx * 0.5 + (1 - e) * 0.3;
-    const y = 1.55 + s.ny * 0.26 + (1 - e) * 0.5;
-    camera.position.set(x, y, z);
-    target.set(0.8 + s.nx * 0.16, 1.95 + s.ny * 0.08, -7.6);
-    camera.lookAt(target);
+    // Escape aborts before commit: glide the camera back instead of snapping.
+    if (c.passageCancelRequested) {
+      c.passageCancelRequested = false;
+      if (!c.passageNavigated) {
+        s.recoverT = 1e-4;
+        s.recoverFrom.copy(camera.position);
+        s.approach = Math.min(s.approach, s.prePassageApproach);
+      }
+    }
+
+    let passageVisual = 0;
+    if (c.passageActive) {
+      c.passageElapsed += Math.min(delta, 0.25);
+      const navAt = c.passageDurationNavigate;
+      passageVisual = clamp(c.passageElapsed / Math.max(0.4, navAt), 0, 1);
+      if (motionReduced) passageVisual *= 0.5;
+
+      if (!s.passageSoundMid && c.passageElapsed > 0.55 && !motionReduced) {
+        s.passageSoundMid = true;
+        audioEngine.ping(261.63, 0.05, 3.0);
+        audioEngine.ping(392.0, 0.035, 2.8);
+      }
+
+      if (c.passageElapsed >= navAt && !c.passageNavigated) {
+        c.passageNavigated = true;
+        navigateTo('nexus');
+      }
+    }
+    shared.uPassage.value = damp(shared.uPassage.value, passageVisual, 9, dt);
+
+    // --- Pointer state & 3D world point on the midground plane ---
+    s.nx = damp(s.nx, inp.nx, 4.2, dt);
+    s.ny = damp(s.ny, inp.ny, 4.2, dt);
+    const pointerSpeed = Math.hypot(inp.nx - s.prevNx, inp.ny - s.prevNy) / Math.max(dt, 0.016);
+    s.prevNx = inp.nx;
+    s.prevNy = inp.ny;
+    s.pointerEnergy = damp(s.pointerEnergy, clamp(0.35 + pointerSpeed * 0.32, 0.35, 2.4), 5, dt);
+    shared.uPointerEnergy.value = s.pointerEnergy;
+
+    c.lensUV.x = inp.nx * 0.5 + 0.5;
+    c.lensUV.y = inp.ny * 0.5 + 0.5;
+
+    // Project NDC ray onto the core plane (z = CORE_POS.z).
+    s.unproject.set(inp.nx, inp.ny, 0.5).unproject(camera);
+    s.dir.copy(s.unproject).sub(camera.position).normalize();
+    const planeT = (CORE_POS.z - camera.position.z) / (Math.abs(s.dir.z) < 0.05 ? -0.05 : s.dir.z);
+    const targetPoint = s.unproject.copy(camera.position).addScaledVector(s.dir, Math.max(1, planeT));
+    if (s.pointerEnergy >= 0) {
+      shared.uPointer.value.lerp(targetPoint, 1 - Math.exp(-7 * dt));
+    }
+
+    // --- Click shock on canvas pointer press ---
+    if (inp.down && !s.prevDown && !c.passageActive) {
+      shared.uShock.value = 1;
+      shared.uShockOrigin.value.copy(shared.uPointer.value);
+      audioEngine.ping(146.83, 0.055, 2.4);
+    }
+    s.prevDown = inp.down;
+    shared.uShock.value *= Math.exp(-dt * 2.3);
+
+    // --- Drag & scroll (Phase E) ---
+    const holdingStructure = inp.down && !c.passageActive;
+    if (holdingStructure) {
+      if (isCoarse) {
+        c.lensStrength = Math.max(c.lensStrength, 0.9);
+      } else {
+        const dyaw = inp.dx * 0.0042;
+        const dpitch = inp.dy * 0.0026;
+        s.targetTurnY += dyaw;
+        s.targetTurnX = clamp(s.targetTurnX + dpitch, -0.55, 0.55);
+        s.velY = lerp(s.velY, dyaw / Math.max(dt, 0.016), 0.35);
+        s.velX = lerp(s.velX, dpitch / Math.max(dt, 0.016), 0.35);
+      }
+    } else {
+      // Inertial glide after release, decaying smoothly.
+      s.targetTurnY += s.velY * dt;
+      s.targetTurnX = clamp(s.targetTurnX + s.velX * dt, -0.55, 0.55);
+      s.velY *= Math.exp(-3.2 * dt);
+      s.velX *= Math.exp(-3.2 * dt);
+    }
+
+    if (!c.passageActive) {
+      s.approach = clamp(s.approach + inp.wheel * 0.0006, 0, 1);
+      if (isCoarse && holdingStructure) {
+        s.approach = clamp(s.approach - inp.dy * 0.0024, 0, 1);
+      }
+      if (inp.keys.has('arrowup') || inp.keys.has('w')) s.approach = clamp(s.approach + dt * 0.34, 0, 1);
+      if (inp.keys.has('arrowdown') || inp.keys.has('s')) s.approach = clamp(s.approach - dt * 0.34, 0, 1);
+
+      // Scroll / push through once fully approached.
+      if (s.approach >= 0.96) {
+        s.overScroll += Math.max(0, inp.wheel);
+        if (inp.keys.has('w') || inp.keys.has('arrowup')) s.holdApproach += dt;
+        else s.holdApproach = Math.max(0, s.holdApproach - dt * 2);
+      } else {
+        s.overScroll = 0;
+        s.holdApproach = 0;
+      }
+      if (s.overScroll > 260 || s.holdApproach > 1.15) {
+        startThresholdPassage(motionReduced);
+      }
+
+      // Keyboard Enter crosses the threshold when body has focus.
+      const enterDown = inp.keys.has('enter');
+      if (enterDown && !s.prevEnter) startThresholdPassage(motionReduced);
+      s.prevEnter = enterDown;
+    }
+
+    s.approach = damp(s.approach, c.passageActive ? 1 : s.approach, 8, dt);
+    c.approach = s.approach;
+    shared.uApproach.value = s.approach;
+
+    // Apply drag rotation to the central rig around the core pivot.
+    s.turnX = damp(s.turnX, s.targetTurnX, 4.5, dt);
+    s.turnY = damp(s.turnY, s.targetTurnY, 4.5, dt);
+    if (dragRigRef.current) {
+      dragRigRef.current.rotation.x = s.turnX + s.ny * 0.025;
+      dragRigRef.current.rotation.y = s.turnY - s.nx * 0.04;
+    }
+
+    // --- Camera choreography ---
+    const aspect = state.size.width / Math.max(1, state.size.height);
+    const baseZ = aspect < 0.8 ? 20.6 : aspect < 1.2 ? 16.6 : aspect < 1.6 ? 14.5 : 13.3;
+    const camZ = lerp(baseZ, 5.4, s.approach);
+    const parallaxScale = motionReduced ? 0.3 : 1;
+    const introEase = easeOutCubic(intro);
+
+    const parX = s.nx * 0.85 * parallaxScale;
+    const parY = s.ny * 0.5 * parallaxScale;
+    s.normalCamPos.set(
+      CORE_POS.x * 0.45 + parX,
+      CORE_POS.y - 0.25 + parY + (1 - introEase) * 0.9,
+      camZ + (1 - introEase) * 4.6,
+    );
+    s.normalLook.set(CORE_POS.x - parX * 0.22, CORE_POS.y - 0.15 - parY * 0.15, CORE_POS.z);
+
+    const baseFov = aspect < 0.8 ? 52 : 43;
+    let fovTarget = baseFov + s.approach * 5;
+
+    if (c.passageActive) {
+      const span = c.passageDurationNavigate + 0.58;
+      const u = clamp(c.passageElapsed / span, 0, 1);
+      const e = motionReduced ? u : easeInOutCubic(u * 1.08);
+      s.passageMid.set(
+        lerp(s.passageStartCam.x, CORE_POS.x, 0.55) + (motionReduced ? 0 : 0.4),
+        lerp(s.passageStartCam.y, CORE_POS.y, 0.6) + (motionReduced ? 0 : 0.9),
+        lerp(s.passageStartCam.z, CORE_POS.z, 0.5),
+      );
+      s.passageEnd.set(CORE_POS.x, CORE_POS.y, CORE_POS.z - 3.8);
+      bezier2(s.normalCamPos, s.passageStartCam, s.passageMid, s.passageEnd, e);
+      s.normalLook.lerp(CORE_POS, 0.4).set(CORE_POS.x, CORE_POS.y, CORE_POS.z - 8);
+      fovTarget = baseFov + (motionReduced ? 2 : 17) * passageVisual;
+      camera.up.set(Math.sin(u * Math.PI) * (motionReduced ? 0 : 0.08), 1, 0).normalize();
+    } else {
+      camera.up.set(0, 1, 0);
+    }
+
+    if (s.recoverT > 0 && !c.passageActive) {
+      s.recoverT = Math.min(1, s.recoverT + dt / (motionReduced ? 0.3 : 0.95));
+      const r = easeInOutCubic(s.recoverT);
+      s.recoverLookFrom.set(CORE_POS.x, CORE_POS.y, CORE_POS.z);
+      s.recoverLook.copy(s.recoverLookFrom).lerp(s.normalLook, r);
+      camera.position.lerpVectors(s.recoverFrom, s.normalCamPos, r);
+      camera.lookAt(s.recoverLook);
+      if (s.recoverT >= 1) s.recoverT = 0;
+    } else {
+      camera.position.copy(s.normalCamPos);
+      camera.lookAt(s.normalLook);
+    }
     if (camera instanceof THREE.PerspectiveCamera) {
-      const fov = 42 + s.approach * 2.5;
-      if (Math.abs(camera.fov - fov) > 0.01) {
-        camera.fov = fov;
+      const nextFov = damp(camera.fov, fovTarget, 6, dt);
+      if (Math.abs(camera.fov - nextFov) > 0.01) {
+        camera.fov = nextFov;
         camera.updateProjectionMatrix();
       }
     }
 
-    seamOuter.uniforms.uTime.value = time;
-    seamOuter.uniforms.uApproach.value = s.approach;
-    seamInner.uniforms.uTime.value = time;
-    seamInner.uniforms.uApproach.value = s.approach;
-    floorMaterial.uniforms.uTime.value = time;
-    floorMaterial.uniforms.uApproach.value = s.approach;
+    // Project core to screen UV for the gravitational lensing pass.
+    s.projected.copy(CORE_POS).project(camera);
+    c.coreUV.x = s.projected.x * 0.5 + 0.5;
+    c.coreUV.y = s.projected.y * 0.5 + 0.5;
+    c.coreStrength = 0.55 + shared.uPassage.value * 2.4;
+
+    // Subtle spatial audio tension follows approach & passage.
+    const tension = clamp(s.approach * 0.65 + shared.uPassage.value * 0.6, 0, 1);
+    if (Math.abs(tension - s.tension) > 0.04) {
+      s.tension = tension;
+      audioEngine.setTension(tension);
+    }
+
+    inp.dx = 0;
+    inp.dy = 0;
+    inp.wheel = 0;
+    inp.tap = 0;
   });
 
   return (
     <>
-      <ambientLight intensity={0.5} color="#9fb2c9" />
-      <directionalLight position={[5, 9, 6]} intensity={1.4} color="#dfe7f2" />
-      <pointLight
-        position={[SEAM_X, RING_Y, -4.8]}
-        intensity={95}
-        distance={32}
-        decay={2}
-        color="#d5c6aa"
-      />
-
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.8, -14]}>
-        <planeGeometry args={[150, 150]} />
-        <primitive object={floorMaterial} attach="material" />
-      </mesh>
-
-      <group position={[SEAM_X, 0, 0]}>
-        <mesh position={[-5.25, 5, -9.4]}>
-          <boxGeometry args={[1.7, 19, 2.6]} />
-          <meshStandardMaterial color="#0b0d12" metalness={0.75} roughness={0.3} />
-        </mesh>
-        <mesh position={[5.25, 5, -9.4]}>
-          <boxGeometry args={[1.7, 19, 2.6]} />
-          <meshStandardMaterial color="#0b0d12" metalness={0.75} roughness={0.3} />
-        </mesh>
-        <mesh position={[-4.38, 5, -8.08]}>
-          <boxGeometry args={[0.028, 17.4, 0.04]} />
-          <meshBasicMaterial color="#c9b58c" transparent opacity={0.5} toneMapped={false} />
-        </mesh>
-        <mesh position={[4.38, 5, -8.08]}>
-          <boxGeometry args={[0.028, 17.4, 0.04]} />
-          <meshBasicMaterial color="#c9b58c" transparent opacity={0.5} toneMapped={false} />
-        </mesh>
-
-        <mesh position={[0, 3.4, -8.6]}>
-          <planeGeometry args={[5.4, 21]} />
-          <primitive object={seamOuter} attach="material" />
-        </mesh>
-        <mesh position={[0, 3.4, -8.52]}>
-          <planeGeometry args={[0.34, 20]} />
-          <primitive object={seamInner} attach="material" />
-        </mesh>
-
-        <group position={[0, RING_Y, -7.2]} rotation={[0.04, -0.08, 0]}>
-          <mesh>
-            <torusGeometry args={[2.55, 0.032, 16, 220]} />
-            <meshStandardMaterial
-              color="#d7dbe0"
-              metalness={1}
-              roughness={0.22}
-              emissive="#8c7b5e"
-              emissiveIntensity={0.45}
-            />
-          </mesh>
-          <mesh rotation={[0.25, 0.2, 0]}>
-            <torusGeometry args={[3.12, 0.012, 12, 220]} />
-            <meshBasicMaterial
-              color="#c9b58c"
-              transparent
-              opacity={0.42}
-              toneMapped={false}
-            />
-          </mesh>
-          <mesh rotation={[0, 0, Math.PI / 2]}>
-            <torusGeometry args={[2.95, 0.006, 8, 200]} />
-            <meshBasicMaterial
-              color="#aebdd0"
-              transparent
-              opacity={0.3}
-              toneMapped={false}
-            />
-          </mesh>
+      <Atmosphere shared={shared} quality={quality} />
+      <group position={[CORE_POS.x, CORE_POS.y, CORE_POS.z]}>
+        <group ref={dragRigRef}>
+          <group position={[-CORE_POS.x, -CORE_POS.y, -CORE_POS.z]}>
+            <MonumentalArchitecture shared={shared} quality={quality} />
+            <OrganicMatter shared={shared} quality={quality} />
+          </group>
         </group>
       </group>
-
-      <FloatingSlabs />
-      <DustField count={dustCount} />
     </>
   );
 }

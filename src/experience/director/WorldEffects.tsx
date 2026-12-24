@@ -3,14 +3,18 @@
 import { Bloom, EffectComposer, Noise, Vignette } from '@react-three/postprocessing';
 import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
+import { ThresholdPostEffects } from '@/worlds/threshold/ThresholdEffects';
 
 export function WorldEffects() {
   const quality = useEffectiveQuality();
   const world = useUniverseStore((state) => state.displayedWorld);
 
+  // Homepage has its own bespoke lensing, refraction and restrained-bloom pipeline.
+  if (world === 'threshold') return <ThresholdPostEffects />;
+
   if (quality === 'low') return null;
 
-  const isLuminous = world === 'beyond' || world === 'nexus' || world === 'threshold';
+  const isLuminous = world === 'beyond' || world === 'nexus';
   const bloomIntensity =
     quality === 'high' ? (isLuminous ? 0.95 : 0.72) : isLuminous ? 0.6 : 0.48;
 

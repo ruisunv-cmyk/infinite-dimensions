@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { AnimatePresence } from 'framer-motion';
 import { audioEngine } from '@/audio/AudioEngine';
 import { TransitionVeil } from '@/experience/director/TransitionVeil';
@@ -19,6 +20,7 @@ import { TopBar } from '@/ui/TopBar';
 import { WorldOverlay } from '@/ui/WorldOverlay';
 
 export function Chrome() {
+  const pathname = usePathname();
   const entered = useUniverseStore((state) => state.entered);
   const readingMode = useUniverseStore((state) => state.readingMode);
   const indexOpen = useUniverseStore((state) => state.indexOpen);
@@ -78,11 +80,18 @@ export function Chrome() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // On the homepage, mount minimal chrome from frame one so title timing stays
+  // locked to the 3D opening sequence. Other routes keep the legacy EntryGate.
+  const homeLive = pathname === '/' && webglAvailable !== false && !readingMode;
+  const showChrome = (entered || homeLive) && !readingMode;
+
   return (
     <div className="chrome-layer">
-      <AnimatePresence>{!entered && <EntryGate key="entry-gate" />}</AnimatePresence>
+      <AnimatePresence>
+        {!showChrome && <EntryGate key="entry-gate" />}
+      </AnimatePresence>
 
-      {entered && !readingMode && (
+      {showChrome && (
         <>
           <TopBar />
           <WorldOverlay />

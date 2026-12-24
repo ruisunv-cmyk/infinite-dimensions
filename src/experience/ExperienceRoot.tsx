@@ -25,6 +25,8 @@ export function ExperienceRoot({ children }: { children: ReactNode }) {
   const setReadingMode = useUniverseStore((state) => state.setReadingMode);
   const soundEnabled = useSettingsStore((state) => state.soundEnabled);
   const volume = useSettingsStore((state) => state.volume);
+  const entered = useUniverseStore((state) => state.entered);
+  const webglAvailable = useUniverseStore((state) => state.webglAvailable);
 
   useEffect(() => {
     const state = useUniverseStore.getState();
@@ -72,6 +74,17 @@ export function ExperienceRoot({ children }: { children: ReactNode }) {
       window.clearTimeout(fallback);
     };
   }, []);
+
+  // Homepage opens directly into the live artwork shortly after mount so the
+  // scene's opening sequence is never obscured by a waiting gate.
+  useEffect(() => {
+    if (pathname !== '/' || entered || readingMode) return;
+    if (webglAvailable === false) return;
+    const id = window.setTimeout(() => {
+      useUniverseStore.getState().enter();
+    }, 650);
+    return () => window.clearTimeout(id);
+  }, [pathname, entered, readingMode, webglAvailable]);
 
   useEffect(() => {
     audioEngine.setWorld(displayedWorld);

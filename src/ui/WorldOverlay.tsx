@@ -6,31 +6,12 @@ import { navigateTo } from '@/lib/navigation';
 import { useDiscoveryStore } from '@/state/discoveryStore';
 import { useUniverseStore } from '@/state/universeStore';
 import { WorldActions } from '@/ui/WorldActions';
+import { ThresholdHomeOverlay } from '@/ui/ThresholdHomeOverlay';
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
 function ThresholdOverlay() {
-  return (
-    <div className="hero">
-      <p className="kicker hero-kicker">Threshold · 00</p>
-      <h1 className="hero-title">
-        <span>Infinite</span>
-        <em>Dimensions</em>
-      </h1>
-      <p className="hero-statement">Beyond space. Beyond form. Beyond existence.</p>
-      <div className="hero-actions">
-        <button type="button" className="btn-primary" onClick={() => navigateTo('nexus')}>
-          Enter the Nexus <span className="btn-arrow">→</span>
-        </button>
-        <span className="hero-note mono">Scroll or drag to approach the seam</span>
-      </div>
-      <div className="hero-foot mono">
-        <span>Six worlds</span>
-        <span className="hero-foot-rule" aria-hidden="true" />
-        <span>One threshold</span>
-      </div>
-    </div>
-  );
+  return <ThresholdHomeOverlay />;
 }
 
 function NexusOverlay() {
