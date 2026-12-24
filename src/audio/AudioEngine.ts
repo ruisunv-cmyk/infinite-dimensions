@@ -48,9 +48,18 @@ class AudioEngine {
   }
 
   // Retained as no-op compatibility methods for existing scene controllers.
-  setWorld(_world: SceneId, _ramp = 1.6): void {}
-  setTension(_value: number): void {}
-  ping(_frequency = 440, _gain = 0.09, _duration = 2.2): void {}
+  setWorld(_world: SceneId, _ramp = 1.6): void {
+    void _world;
+    void _ramp;
+  }
+  setTension(_value: number): void {
+    void _value;
+  }
+  ping(_frequency = 440, _gain = 0.09, _duration = 2.2): void {
+    void _frequency;
+    void _gain;
+    void _duration;
+  }
   transition(): void {}
 
   setSuspended(suspended: boolean): void {
