@@ -2,50 +2,45 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-const STORAGE_KEY = 'infinite-dimensions-music-enabled';
-const MUSIC_SRC = '/audio/weightless-contemplation.mp3';
+const STORAGE_KEY = 'infinite-dimensions-ambient-music';
+const MUSIC_SRC =
+  'https://raw.githubusercontent.com/ruisunv-cmyk/infinite-dimensions/main/Weightless%20Contemplation%20(1).mp3';
 
 export function AmbientMusicPlayer() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [enabled, setEnabled] = useState(false);
-  const [ready, setReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
+  // Keep playback off after a full reload: browsers require a fresh user
+  // gesture before audible media can start. The setting is remembered as a
+  // preference, but never used to bypass the browser's autoplay policy.
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.volume = 0.24;
-
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    setEnabled(saved === 'true');
-    setReady(true);
+    setEnabled(false);
+    if (saved === 'true') {
+      window.localStorage.setItem(STORAGE_KEY, 'false');
+    }
   }, []);
 
-  useEffect(() => {
+  const toggle = () => {
     const audio = audioRef.current;
-    if (!audio || !ready) return;
+    if (!audio) return;
 
     if (enabled) {
-      audio.play().catch(() => {
-        // Browsers may block playback until a direct user gesture.
-        setEnabled(false);
-        window.localStorage.setItem(STORAGE_KEY, 'false');
-      });
-    } else {
       audio.pause();
+      setEnabled(false);
+      window.localStorage.setItem(STORAGE_KEY, 'false');
+      return;
     }
-  }, [enabled, ready]);
 
-  const toggle = () => {
-    const next = !enabled;
-    setEnabled(next);
-    window.localStorage.setItem(STORAGE_KEY, String(next));
-    if (next) {
-      void audioRef.current?.play().catch(() => {
-        setEnabled(false);
-        window.localStorage.setItem(STORAGE_KEY, 'false');
-      });
-    }
+    audio.volume = 0.24;
+    void audio.play().then(() => {
+      setEnabled(true);
+      window.localStorage.setItem(STORAGE_KEY, 'true');
+    }).catch(() => {
+      setEnabled(false);
+      window.localStorage.setItem(STORAGE_KEY, 'false');
+    });
   };
 
   return (
@@ -67,7 +62,7 @@ export function AmbientMusicPlayer() {
           onClick={toggle}
           aria-label={enabled ? 'Turn background music off' : 'Turn background music on'}
           aria-pressed={enabled}
-          title={enabled ? 'Mute background music' : 'Play background music'}
+          title={enabled ? 'Turn background music off' : 'Turn background music on'}
         >
           <span className="ambient-player-icon" aria-hidden="true">
             {enabled ? (
@@ -82,13 +77,18 @@ export function AmbientMusicPlayer() {
               </svg>
             )}
           </span>
-          {enabled && <span className="ambient-player-bars" aria-hidden="true"><i /><i /><i /></span>}
+          {enabled && (
+            <span className="ambient-player-bars" aria-hidden="true">
+              <i /><i /><i />
+            </span>
+          )}
         </button>
         <button
           type="button"
           className="ambient-player-expand"
           onClick={() => setExpanded((value) => !value)}
           aria-label={expanded ? 'Hide music title' : 'Show music title'}
+          title="Music information"
         >
           <span />
         </button>
