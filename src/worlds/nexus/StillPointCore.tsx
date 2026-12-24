@@ -24,6 +24,7 @@ const CORE_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform float uTime;
 uniform float uEnergy;
+uniform float uPulse;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
 varying vec3 vLocal;
@@ -61,9 +62,10 @@ void main() {
   col += vec3(0.92, 0.74, 0.42) * fres * (0.4 + 0.5 * uEnergy);
 
   // Razor-sharp photon ring hugging the dark limb (black-hole lens signature).
-  float photon = exp(-pow((ndv - 0.14) * 32.0, 2.0));
+  // A click pulse briefly widens and ignites the ring.
+  float photon = exp(-pow((ndv - 0.14) * (32.0 - 9.0 * uPulse), 2.0));
   float photonWide = exp(-pow((ndv - 0.14) * 9.0, 2.0));
-  col += vec3(1.0, 0.86, 0.58) * (photon * 1.9 + photonWide * 0.16) * (0.85 + 0.45 * uEnergy);
+  col += vec3(1.0, 0.86, 0.58) * (photon * (1.9 + 0.95 * uPulse) + photonWide * 0.16) * (0.85 + 0.45 * uEnergy);
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -124,6 +126,27 @@ void main() {
 }
 `;
 
+const WAVE_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform float uPulse;
+
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0;
+  float r = length(p);
+  float prog = 1.0 - uPulse;
+  float radius = 0.16 + prog * 0.78;
+  float w = 0.045 + prog * 0.035;
+  float ring = exp(-pow((r - radius) / w, 2.0));
+  float ring2 = exp(-pow((r - radius * 0.72) / (w * 1.8), 2.0)) * 0.35;
+  float flash = exp(-r * r * 26.0) * smoothstep(0.85, 0.15, prog);
+  float fade = smoothstep(0.0, 0.16, uPulse) * smoothstep(1.0, 0.86, r);
+  vec3 col = mix(vec3(1.0, 0.84, 0.55), vec3(1.0, 0.95, 0.82), exp(-prog * 2.2));
+  float intensity = ring * 1.55 + ring2 + flash * 0.95;
+  gl_FragColor = vec4(col * intensity * fade, 1.0);
+}
+`;
+
 const DUST_VERTEX = /* glsl */ `
 attribute float aAngle;
 attribute float aRadius;
@@ -132,11 +155,13 @@ attribute float aSeed;
 uniform float uTime;
 uniform float uSpin;
 uniform float uPixelRatio;
+uniform float uBurst;
 varying float vSeed;
 void main() {
   vSeed = aSeed;
   float a = aAngle + uTime * uSpin * (0.62 / pow(aRadius, 1.15));
-  vec3 p = vec3(cos(a) * aRadius, sin(a) * aRadius * sin(aIncl), sin(a) * aRadius * cos(aIncl));
+  float rad = aRadius + uBurst * (0.35 + aSeed * 0.65);
+  vec3 p = vec3(cos(a) * rad, sin(a) * rad * sin(aIncl), sin(a) * rad * cos(aIncl));
   float node = uTime * 0.045;
   mat3 rotY = mat3(cos(node), 0.0, sin(node), 0.0, 1.0, 0.0, -sin(node), 0.0, cos(node));
   p = rotY * p;
@@ -175,9 +200,12 @@ export function StillPointCore({ allFound }: { allFound: boolean }) {
   const ringRefs = useRef<Array<THREE.Group | null>>([]);
   const beadRefs = useRef<Array<THREE.Mesh | null>>([]);
   const discRef = useRef<THREE.Group>(null);
+  const coreRef = useRef<THREE.Mesh>(null);
 
   const energy = useRef(0.3);
   const timeRef = useRef(0);
+  const pulseRef = useRef(0);
+  const spinKick = useRef(0);
 
   const coreMat = useMemo(
     () =>
@@ -187,6 +215,7 @@ export function StillPointCore({ allFound }: { allFound: boolean }) {
         uniforms: {
           uTime: { value: 0 },
           uEnergy: { value: 0.3 },
+          uPulse: { value: 0 },
         },
       }),
     [],
@@ -254,40 +283,69 @@ export function StillPointCore({ allFound }: { allFound: boolean }) {
         uSpin: { value: 1 },
         uPixelRatio: { value: 1 },
         uEnergy: { value: 0.3 },
+        uBurst: { value: 0 },
       },
     });
     return { geo, mat };
   }, []);
+
+  const waveMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: DISC_VERTEX,
+        fragmentShader: WAVE_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uPulse: { value: 0 },
+        },
+      }),
+    [],
+  );
 
   useEffect(
     () => () => {
       coreMat.dispose();
       discMat.dispose();
       haloMat.dispose();
+      waveMat.dispose();
       dust.geo.dispose();
       dust.mat.dispose();
     },
-    [coreMat, discMat, haloMat, dust],
+    [coreMat, discMat, haloMat, waveMat, dust],
   );
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
-    const target = allFound ? 1.4 : hovered ? 0.95 : 0.3;
+    const target = allFound ? 1.4 : hovered ? 1.0 : 0.3;
     energy.current = damp(energy.current, target, 3, dt);
+    pulseRef.current = Math.max(0, pulseRef.current - dt * 0.85);
+    spinKick.current = Math.max(0, spinKick.current - dt * 1.15);
+    const pulse = pulseRef.current;
+    const energyNow = energy.current + pulse * 1.6;
     const timeScale = reducedMotion.current ? 0.25 : 1;
-    timeRef.current += dt * timeScale * (0.85 + energy.current * 0.55);
+    timeRef.current += dt * timeScale * (0.85 + energy.current * 0.55 + spinKick.current * 2.6);
     const t = timeRef.current;
 
     coreMat.uniforms.uTime.value = t;
-    coreMat.uniforms.uEnergy.value = energy.current;
+    coreMat.uniforms.uEnergy.value = energyNow;
+    coreMat.uniforms.uPulse.value = pulse;
     discMat.uniforms.uTime.value = t;
-    discMat.uniforms.uEnergy.value = energy.current;
-    haloMat.uniforms.uEnergy.value = energy.current;
+    discMat.uniforms.uEnergy.value = energyNow;
+    haloMat.uniforms.uEnergy.value = energyNow;
+    waveMat.uniforms.uPulse.value = pulse;
 
     dust.mat.uniforms.uTime.value = t;
     dust.mat.uniforms.uSpin.value = reducedMotion.current ? 0.25 : 1.0;
     dust.mat.uniforms.uPixelRatio.value = state.gl.getPixelRatio();
-    dust.mat.uniforms.uEnergy.value = energy.current;
+    dust.mat.uniforms.uEnergy.value = energyNow;
+    dust.mat.uniforms.uBurst.value = pulse * 0.85;
+
+    if (coreRef.current) {
+      coreRef.current.scale.setScalar(1 + pulse * 0.08);
+    }
 
     RINGS.forEach((spec, i) => {
       const g = ringRefs.current[i];
@@ -321,9 +379,15 @@ export function StillPointCore({ allFound }: { allFound: boolean }) {
         </mesh>
       </group>
 
-      <mesh>
+      <mesh ref={coreRef}>
         <sphereGeometry args={[0.56, 72, 72]} />
         <primitive object={coreMat} attach="material" />
+      </mesh>
+
+      {/* Expanding shockwave ring emitted on click */}
+      <mesh position={[0, 0, 0.02]}>
+        <planeGeometry args={[5.6, 5.6]} />
+        <primitive object={waveMat} attach="material" />
       </mesh>
 
       {RINGS.map((spec, i) => (
@@ -368,7 +432,7 @@ export function StillPointCore({ allFound }: { allFound: boolean }) {
           if (useUniverseStore.getState().hoveredWorld) {
             useUniverseStore.getState().setHoveredWorld(null);
           }
-          if (allFound) document.body.style.cursor = 'pointer';
+          document.body.style.cursor = 'pointer';
         }}
         onPointerOut={() => {
           setHovered(false);
@@ -376,6 +440,10 @@ export function StillPointCore({ allFound }: { allFound: boolean }) {
         }}
         onClick={(event) => {
           event.stopPropagation();
+          // Every click emits a visible shockwave; the core flares, the rings
+          // kick forward and the dust bursts outward.
+          pulseRef.current = 1;
+          spinKick.current = 1;
           if (!allFound) return;
           document.body.style.cursor = '';
           useUniverseStore.getState().setHoveredWorld(null);
