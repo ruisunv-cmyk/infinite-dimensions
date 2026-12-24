@@ -8,6 +8,7 @@ import { isUnknownPath, sceneFromPath } from '@/content/worlds';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 import { Chrome } from '@/ui/Chrome';
+import { AmbientMusicPlayer } from '@/ui/AmbientMusicPlayer';
 
 const UniverseCanvas = dynamic(
   () =>
@@ -116,6 +117,7 @@ export function ExperienceRoot({ children }: { children: ReactNode }) {
       </div>
       <div className="vignette-layer" aria-hidden="true" />
       <Chrome />
+      <AmbientMusicPlayer />
       <div id="reading-layer" className="reading-layer">
         {children}
       </div>
