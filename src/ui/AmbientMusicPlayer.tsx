@@ -1,16 +1,24 @@
 'use client';
 
 import { useSettingsStore } from '@/state/settingsStore';
+import { audioEngine } from '@/audio/AudioEngine';
 
 export function AmbientMusicPlayer() {
   const enabled = useSettingsStore((state) => state.soundEnabled);
   const setEnabled = useSettingsStore((state) => state.setSoundEnabled);
 
+  const toggle = () => {
+    const next = !enabled;
+    setEnabled(next);
+    if (next) void audioEngine.enable();
+    else audioEngine.disable();
+  };
+
   return (
     <button
       type="button"
       className={`ambient-player-toggle${enabled ? ' is-playing' : ''}`}
-      onClick={() => setEnabled(!enabled)}
+      onClick={toggle}
       aria-label={enabled ? 'Turn background music off' : 'Turn background music on'}
       aria-pressed={enabled}
       title={enabled ? 'Turn background music off' : 'Play background music'}
