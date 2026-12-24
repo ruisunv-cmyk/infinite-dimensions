@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { audioEngine } from '@/audio/AudioEngine';
@@ -9,10 +9,7 @@ import { unlockFragment } from '@/lib/discovery';
 import {
   clamp,
   damp,
-  easeOutCubic,
   lerp,
-  seededRandom,
-  useEntrance,
   usePrefersReducedMotion,
   useTelemetryReporter,
   useWorldInput,
@@ -75,7 +72,7 @@ float mandelbox(vec3 p) {
 }
 
 vec3 calcNormal(vec3 p) {
-  vec2 e = vec2(0.0016, 0.0);
+  vec2 e = vec2(0.0014, 0.0);
   return normalize(vec3(
     mandelbox(p + e.xyy) - mandelbox(p - e.xyy),
     mandelbox(p + e.yxy) - mandelbox(p - e.yxy),
@@ -92,22 +89,26 @@ float calcAO(vec3 p, vec3 n) {
     occ += (h - d) * sca;
     sca *= 0.7;
   }
-  return clamp(1.0 - 1.6 * occ, 0.0, 1.0);
+  return clamp(1.0 - 1.8 * occ, 0.0, 1.0);
+}
+
+vec3 thinFilm(float phase) {
+  return 0.5 + 0.5 * cos(6.28318 * (vec3(0.58, 0.72, 0.92) + phase));
 }
 
 void main() {
   vec2 uv = (vUv * 2.0 - 1.0) * vec2(uAspect, 1.0);
-  // The camera drifts inside the fold's outer cavity; scrolling descends toward
-  // and then into the structure while the fold rule reshapes it.
-  vec3 ro = vec3(0.0, 0.0, 4.6 - uDepth * 0.24);
-  vec3 rd = normalize(vec3(uv, -1.65));
+  // Start far enough back to read the whole sculpture, then descend toward and
+  // into the fold while the fold rule reshapes the box scale.
+  vec3 ro = vec3(0.0, 0.0, 14.4 - uDepth * 1.06);
+  vec3 rd = normalize(vec3(uv * 0.95, -2.05));
 
   ro.xz *= rot(uOrbit.x);
   rd.xz *= rot(uOrbit.x);
   ro.yz *= rot(uOrbit.y);
   rd.yz *= rot(uOrbit.y);
-  ro.xy *= rot(uOrbit.x * 0.35);
-  rd.xy *= rot(uOrbit.x * 0.35);
+  ro.xy *= rot(uOrbit.x * 0.35 + uFold * 0.25);
+  rd.xy *= rot(uOrbit.x * 0.35 + uFold * 0.25);
 
   float t = 0.02;
   bool hit = false;
@@ -116,201 +117,70 @@ void main() {
     if (float(i) >= uSteps) break;
     vec3 p = ro + rd * t;
     float d = mandelbox(p);
-    if (d < 0.0012 * t + 0.0002) {
+    if (d < 0.0018 * t + 0.0004) {
       hit = true;
       trap = gTrap;
       break;
     }
-    t += d * 0.82;
-    if (t > 16.0) break;
+    t += d * 0.72;
+    if (t > 18.0) break;
   }
 
-  vec3 deep = vec3(0.008, 0.011, 0.02);
-  vec3 bg = mix(deep, vec3(0.02, 0.017, 0.044), smoothstep(-1.0, 1.0, uv.y));
-  bg += vec3(0.09, 0.12, 0.24) * exp(-length(uv * vec2(0.7, 1.0)) * 1.7) * 0.16;
+  vec3 deep = vec3(0.006, 0.009, 0.02);
+  vec3 bg = mix(deep, vec3(0.016, 0.016, 0.044), smoothstep(-1.0, 1.0, uv.y));
+  bg += vec3(0.12, 0.12, 0.34) * exp(-length(uv * vec2(0.8, 1.0)) * 1.7) * 0.24;
 
   vec3 col = bg;
   if (hit) {
     vec3 p = ro + rd * t;
     vec3 n = calcNormal(p);
     float ao = calcAO(p, n);
-    float dif = clamp(dot(n, normalize(vec3(0.5, 0.82, 0.42))), 0.0, 1.0);
-    float back = clamp(dot(n, normalize(vec3(-0.6, -0.2, 0.7))), 0.0, 1.0);
-    float rim = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 2.8);
-    float trapMix = smoothstep(0.35, 2.0, trap);
+    vec3 v = -rd;
+    vec3 keyDir = normalize(vec3(0.55, 0.76, 0.45));
+    vec3 fillDir = normalize(vec3(-0.68, -0.22, 0.66));
+    float dif = clamp(dot(n, keyDir), 0.0, 1.0);
+    float back = clamp(dot(n, fillDir), 0.0, 1.0);
+    float ndv = clamp(dot(n, v), 0.0, 1.0);
+    float fres = pow(1.0 - ndv, 3.8);
+    float specKey = pow(clamp(dot(reflect(-keyDir, n), v), 0.0, 1.0), 56.0);
+    float specFill = pow(clamp(dot(reflect(-fillDir, n), v), 0.0, 1.0), 28.0);
+    float trapMix = smoothstep(0.2, 2.1, trap);
 
-    vec3 blue = vec3(0.27, 0.42, 0.6);
-    vec3 amethyst = vec3(0.41, 0.31, 0.64);
-    vec3 silver = vec3(0.78, 0.82, 0.9);
-    vec3 base = mix(deep, blue, 0.22 + 0.4 * trapMix);
-    base = mix(base, amethyst, smoothstep(0.25, 0.9, 1.0 - trapMix) * 0.7);
-    base *= 0.16 + 0.66 * dif;
-    base += blue * back * 0.16;
-    base += blue * ao * 0.08;
-    base += silver * rim * (0.3 + 0.16 * uCrystallize);
-    base += silver * uCrystallize * 0.1 * (0.5 + 0.5 * sin(p.y * 9.0 + uTime * 1.2));
+    vec3 midnight = vec3(0.004, 0.008, 0.028);
+    vec3 blue = vec3(0.016, 0.065, 0.62);
+    vec3 amethyst = vec3(0.18, 0.022, 0.58);
+    vec3 silver = vec3(0.86, 0.92, 1.0);
+    vec3 irid = mix(blue, amethyst, 0.5 + 0.5 * sin(trap * 5.0 + (1.0 - ndv) * 4.0 + uFold * 2.0));
 
-    float fog = 1.0 - exp(-t * 0.19);
-    col = mix(base, bg, fog * 0.78);
+    vec3 base = mix(midnight, blue * 0.46, trapMix);
+    base = mix(base, amethyst * 0.46, (1.0 - trapMix) * 0.65);
+    base *= (0.1 + 0.9 * pow(dif, 1.2)) * (0.25 + 0.75 * ao);
+    base += amethyst * back * 0.52 * ao;
+    base += irid * fres * 0.9;
+    base += silver * (specKey * 1.6 + specFill * 0.5) * (0.25 + 0.75 * ao);
+    base += mix(blue, silver, 0.4) * pow(max(0.0, 1.0 - trap * 1.6), 4.0) * 0.45;
+    base += silver * uCrystallize * (0.16 + 0.14 * sin(p.y * 14.0 + p.x * 8.0 - uTime * 2.4)) * (0.3 + fres);
+
+    float fog = 1.0 - exp(-max(0.0, t - 4.5) * 0.11);
+    col = mix(base, bg + blue * 0.035, fog * 0.72);
   }
 
-  col += vec3(0.08, 0.1, 0.19) * uCrystallize * 0.12 * (1.0 - smoothstep(0.0, 1.4, length(uv)));
-  // Deepen the frame edges so the overlay typography always sits on quiet ground.
-  float vig = smoothstep(1.3, 0.3, length(uv * vec2(0.6, 0.88)));
-  col *= mix(0.2, 1.0, vig);
+  col += vec3(0.1, 0.09, 0.22) * uCrystallize * 0.14 * (1.0 - smoothstep(0.0, 1.4, length(uv)));
+  // Vignette the frame edges so typography sits on quiet ground.
+  float vig = smoothstep(1.45, 0.35, length(uv * vec2(0.58, 0.86)));
+  col *= mix(0.22, 1.0, vig);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
-
-const LATTICE_VERTEX = /* glsl */ `
-varying vec3 vNormalW;
-varying vec3 vPosW;
-void main() {
-  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
-  vPosW = world.xyz;
-  vNormalW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * world;
-}
-`;
-
-const LATTICE_FRAGMENT = /* glsl */ `
-precision highp float;
-varying vec3 vNormalW;
-varying vec3 vPosW;
-uniform vec3 uBlue;
-uniform vec3 uAmethyst;
-uniform vec3 uCore;
-uniform float uTime;
-uniform float uCrystal;
-void main() {
-  vec3 n = normalize(vNormalW);
-  vec3 v = normalize(cameraPosition - vPosW);
-  float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.2);
-  float light = 0.35 + 0.65 * clamp(dot(n, normalize(vec3(0.45, 0.8, 0.5))), 0.0, 1.0);
-  float band = 0.5 + 0.5 * sin(vPosW.y * 2.4 + uTime * 0.6 + vPosW.x * 1.3);
-  vec3 col = mix(uBlue, uAmethyst, band * 0.75);
-  col *= 0.35 + light * 0.8;
-  col += uCore * fres * (0.65 + uCrystal * 0.8);
-  col += uCore * uCrystal * 0.22;
-  gl_FragColor = vec4(col, 1.0);
-}
-`;
-
-function CrystalLattice({
-  orbitRef,
-  depthRef,
-  foldRef,
-  crystallizeRef,
-  timeRef,
-}: {
-  orbitRef: MutableRefObject<{ x: number; y: number }>;
-  depthRef: MutableRefObject<number>;
-  foldRef: MutableRefObject<number>;
-  crystallizeRef: MutableRefObject<number>;
-  timeRef: MutableRefObject<number>;
-}) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const groupRef = useRef<THREE.Group>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const base = useMemo(() => {
-    const random = seededRandom(808);
-    const items: Array<{ pos: THREE.Vector3; scale: number; rot: THREE.Euler; phase: number }> = [];
-    items.push({
-      pos: new THREE.Vector3(0, 0, 0),
-      scale: 0.95,
-      rot: new THREE.Euler(0.3, 0.5, 0.2),
-      phase: 0,
-    });
-    for (let i = 0; i < 6; i += 1) {
-      const angle = (i / 6) * Math.PI * 2;
-      items.push({
-        pos: new THREE.Vector3(Math.cos(angle) * 2.3, Math.sin(angle * 1.5) * 0.6, Math.sin(angle) * 2.3),
-        scale: 0.5 + random() * 0.16,
-        rot: new THREE.Euler(random() * 3, random() * 3, random() * 3),
-        phase: random() * 6,
-      });
-    }
-    for (let i = 0; i < 24; i += 1) {
-      const angle = (i / 24) * Math.PI * 2 * 3;
-      const radius = 3.6 + random() * 1.1;
-      items.push({
-        pos: new THREE.Vector3(
-          Math.cos(angle) * radius,
-          (random() - 0.5) * 3.8,
-          Math.sin(angle) * radius,
-        ),
-        scale: 0.16 + random() * 0.22,
-        rot: new THREE.Euler(random() * 3, random() * 3, random() * 3),
-        phase: random() * 6,
-      });
-    }
-    return items;
-  }, []);
-
-  const material = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: LATTICE_VERTEX,
-        fragmentShader: LATTICE_FRAGMENT,
-        uniforms: {
-          uBlue: { value: new THREE.Color('#5f84ad') },
-          uAmethyst: { value: new THREE.Color('#8069bf') },
-          uCore: { value: new THREE.Color('#e4e2f4') },
-          uTime: { value: 0 },
-          uCrystal: { value: 0 },
-        },
-      }),
-    [],
-  );
-
-  useFrame(() => {
-    const group = groupRef.current;
-    const mesh = meshRef.current;
-    if (!group || !mesh) return;
-    const orbit = orbitRef.current;
-    const depth = depthRef.current;
-    const fold = foldRef.current;
-    const time = timeRef.current;
-    group.rotation.y = orbit.x + fold * 0.65;
-    group.rotation.x = orbit.y + fold * 0.28;
-    const scale = 1 + depth * 0.045 + fold * 0.06;
-    group.scale.setScalar(scale);
-    base.forEach((item, index) => {
-      dummy.position.copy(item.pos);
-      dummy.position.y += Math.sin(time * 0.5 + item.phase) * 0.18;
-      dummy.rotation.set(item.rot.x + time * 0.06, item.rot.y + time * 0.08, item.rot.z);
-      dummy.scale.setScalar(item.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    material.uniforms.uTime.value = time;
-    material.uniforms.uCrystal.value = crystallizeRef.current;
-  });
-
-  return (
-    <group ref={groupRef}>
-      <instancedMesh ref={meshRef} args={[undefined, undefined, base.length]} frustumCulled={false}>
-        <octahedronGeometry args={[1, 0]} />
-        <primitive object={material} attach="material" />
-      </instancedMesh>
-    </group>
-  );
-}
 
 export function FractalScene() {
   const quality = useEffectiveQuality();
   const input = useWorldInput();
   const reducedMotion = usePrefersReducedMotion();
-  const entrance = useEntrance(1.9);
   const report = useTelemetryReporter();
-  const { camera, gl, setDpr } = useThree();
+  const { gl, setDpr, camera } = useThree();
 
   const orbit = useRef({ x: 0.35, y: 0.15, targetX: 0.35, targetY: 0.15 });
-  const depthRef = useRef(0);
-  const foldRef = useRef(0);
-  const crystallizeRef = useRef(0);
-  const timeRef = useRef(0);
 
   const state = useRef({
     depth: 0,
@@ -323,9 +193,9 @@ export function FractalScene() {
     tension: -1,
   });
 
-  const isRaymarch = quality !== 'low';
-  const steps = quality === 'high' ? 58 : 38;
-  const iterations = quality === 'high' ? 7 : 5;
+  const steps = quality === 'high' ? 64 : quality === 'balanced' ? 44 : 26;
+  const iterations = quality === 'high' ? 8 : quality === 'balanced' ? 6 : 4;
+  const dpr = quality === 'high' ? 1.15 : quality === 'balanced' ? 0.85 : 0.55;
 
   const material = useDisposable(
     () =>
@@ -351,12 +221,11 @@ export function FractalScene() {
 
   useEffect(() => {
     const previous = gl.getPixelRatio();
-    if (isRaymarch) setDpr(quality === 'high' ? 1.1 : 0.8);
-    else setDpr(1);
+    setDpr(dpr);
     return () => {
       setDpr(previous);
     };
-  }, [gl, isRaymarch, quality, setDpr]);
+  }, [dpr, gl, setDpr]);
 
   useWorldCommand('fractal-worlds', (command) => {
     const s = state.current;
@@ -428,32 +297,15 @@ export function FractalScene() {
         : 0;
     s.crystal = damp(s.crystal, crystalTarget, 3, dt);
 
-    depthRef.current = s.depth;
-    foldRef.current = s.fold;
-    crystallizeRef.current = s.crystal;
-    timeRef.current = time;
+    material.uniforms.uTime.value = time;
+    material.uniforms.uAspect.value = frameState.size.width / Math.max(1, frameState.size.height);
+    material.uniforms.uOrbit.value.set(orbit.current.x, orbit.current.y);
+    material.uniforms.uDepth.value = s.depth;
+    material.uniforms.uFold.value = s.fold;
+    material.uniforms.uCrystallize.value = s.crystal;
+    material.uniforms.uScale.value = lerp(2.4, 2.95, s.fold);
 
-    if (isRaymarch) {
-      material.uniforms.uTime.value = time;
-      material.uniforms.uAspect.value = frameState.size.width / Math.max(1, frameState.size.height);
-      material.uniforms.uOrbit.value.set(orbit.current.x, orbit.current.y);
-      material.uniforms.uDepth.value = s.depth;
-      material.uniforms.uFold.value = s.fold;
-      material.uniforms.uCrystallize.value = s.crystal;
-      material.uniforms.uScale.value = lerp(2.62, 3.12, s.fold);
-    } else {
-      const e = easeOutCubic(entrance.current);
-      camera.position.set(
-        orbit.current.x * 0.4,
-        0.2 + orbit.current.y * 0.3,
-        11.6 - s.depth * 0.55 + (1 - e) * 4.0,
-      );
-      camera.lookAt(0, 0, 0);
-      if (camera instanceof THREE.PerspectiveCamera) {
-        camera.fov = 42 + s.fold * 4;
-        camera.updateProjectionMatrix();
-      }
-    }
+    camera.position.set(0, 0, 10);
 
     const depthLabel = s.depth.toFixed(1).padStart(4, '0');
     report('Descent depth', `${depthLabel} / 8.0`, s.depth / 8);
@@ -466,26 +318,9 @@ export function FractalScene() {
   });
 
   return (
-    <>
-      {isRaymarch ? (
-        <mesh frustumCulled={false} renderOrder={-10}>
-          <planeGeometry args={[2, 2]} />
-          <primitive object={material} attach="material" />
-        </mesh>
-      ) : (
-        <>
-          <ambientLight intensity={0.55} color="#9a9ec9" />
-          <directionalLight position={[4, 7, 8]} intensity={1.5} color="#e2e2f5" />
-          <pointLight position={[-4, -2, 4]} intensity={30} color="#7e6bb3" distance={24} decay={2} />
-          <CrystalLattice
-            orbitRef={orbit}
-            depthRef={depthRef}
-            foldRef={foldRef}
-            crystallizeRef={crystallizeRef}
-            timeRef={timeRef}
-          />
-        </>
-      )}
-    </>
+    <mesh frustumCulled={false} renderOrder={-10}>
+      <planeGeometry args={[2, 2]} />
+      <primitive object={material} attach="material" />
+    </mesh>
   );
 }
