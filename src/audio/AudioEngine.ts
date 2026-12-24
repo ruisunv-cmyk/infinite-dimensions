@@ -1,4 +1,4 @@
-'import type { SceneId } from '@/types/universe';
+import type { SceneId } from '@/types/universe';
 
 const MUSIC_SRC =
   'https://raw.githubusercontent.com/ruisunv-cmyk/infinite-dimensions/main/Weightless%20Contemplation%20(1).mp3';
