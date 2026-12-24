@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { WORLD_LIST } from '@/content/worlds';
@@ -20,6 +20,7 @@ import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 import { navigateTo } from '@/lib/navigation';
 import type { WorldMeta } from '@/types/universe';
+import { StillPointCore } from '@/worlds/nexus/StillPointCore';
 
 const GATE_RADIUS = 7.0;
 const GATE_Y = 3.3;
@@ -51,34 +52,17 @@ void main() {
   float bands = 0.5 + 0.5 * sin((p.y + n * 0.26) * 24.0 + uTime * 0.3 + uSeed * 6.0);
   float radial = length(p * vec2(1.0, 0.58));
   float veil = smoothstep(0.43, 0.04, radial + (n - 0.5) * 0.16);
-  float edgeX = smoothstep(0.5, 0.42, abs(p.x));
-  float edgeY = smoothstep(0.5, 0.43, abs(p.y));
+  float edgeX = smoothstep(0.5, 0.24, abs(p.x));
+  float edgeY = smoothstep(0.5, 0.26, abs(p.y));
   float seam = exp(-abs(p.x) * 20.0) * smoothstep(0.5, 0.08, abs(p.y));
   float horizon = exp(-abs(p.y + 0.06) * 26.0) * smoothstep(0.5, 0.2, abs(p.x));
   vec3 col = mix(uAccent, uSecondary, smoothstep(0.15, 0.85, n));
   col = mix(col, uCore, smoothstep(0.52, 0.96, n2) * 0.55 + bands * 0.1);
   col += uCore * seam * 0.55 + uAccent * horizon * 0.4;
-  float alpha = (0.2 + veil * 0.5 + bands * 0.07) * edgeX * edgeY;
+  float alpha = (0.03 + veil * 0.56 + bands * 0.06 * veil) * edgeX * edgeY;
   alpha *= 0.62 + uHover * 0.38;
   col *= 0.8 + uHover * 1.05 + uFound * 0.2;
   gl_FragColor = vec4(col, alpha);
-}
-`;
-
-const GLOW_VERTEX = GATE_VERTEX;
-
-const GLOW_FRAGMENT = /* glsl */ `
-precision highp float;
-varying vec2 vUv;
-uniform vec3 uColor;
-uniform float uStrength;
-void main() {
-  vec2 p = vUv - 0.5;
-  float d = length(p) * 2.0;
-  float glow = pow(max(0.0, 1.0 - d), 3.2);
-  float ring = exp(-abs(d - 0.34) * 28.0) * 0.6;
-  vec3 col = uColor * (glow * 1.4 + ring);
-  gl_FragColor = vec4(col * uStrength, clamp(glow * 0.8 + ring, 0.0, 1.0) * uStrength);
 }
 `;
 
@@ -323,29 +307,12 @@ export function NexusScene() {
   const { camera } = useThree();
   const hoveredWorld = useUniverseStore((state) => state.hoveredWorld);
   const setHoveredWorld = useUniverseStore((state) => state.setHoveredWorld);
-  const openEpilogue = useUniverseStore((state) => state.openEpilogue);
   const allFound = useAllFragmentsFound();
   const found = useDiscoveryStore((state) => state.found);
-  const [centerHover, setCenterHover] = useState(false);
 
-  const orbit = useRef({ az: 0.28, el: 0.24, radius: 15.2, nx: 0, ny: 0 });
+  // Start in the open aisle halfway between two gates so no near gate frame crops the core.
+  const orbit = useRef({ az: Math.PI / 6, el: 0.27, radius: 15.2, nx: 0, ny: 0 });
   const lookAt = useMemo(() => new THREE.Vector3(0, 2.75, 0), []);
-  const glowMaterial = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: GLOW_VERTEX,
-        fragmentShader: GLOW_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uColor: { value: new THREE.Color('#e8d7b4') },
-          uStrength: { value: 0.2 },
-        },
-      }),
-    [],
-  );
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -381,7 +348,7 @@ export function NexusScene() {
     inp.dy = 0;
     inp.tap = 0;
 
-    if (!inp.down && !hoveredWorld && !centerHover && !reducedMotion.current) {
+    if (!inp.down && !hoveredWorld && !reducedMotion.current) {
       o.az += dt * 0.026;
     }
 
@@ -403,13 +370,6 @@ export function NexusScene() {
       camera.fov = 42;
       camera.updateProjectionMatrix();
     }
-
-    glowMaterial.uniforms.uStrength.value = damp(
-      glowMaterial.uniforms.uStrength.value,
-      allFound ? 1.0 : centerHover ? 0.55 : 0.2,
-      2.5,
-      dt,
-    );
   });
 
   const starCount = quality === 'high' ? 1300 : quality === 'balanced' ? 800 : 420;
@@ -449,62 +409,7 @@ export function NexusScene() {
       ))}
 
       <group position={[0, 2.75, 0]}>
-        <mesh position={[0, 0, -0.15]}>
-          <planeGeometry args={[6.4, 6.4]} />
-          <primitive object={glowMaterial} attach="material" />
-        </mesh>
-        <mesh rotation={[0, 0, 0]}>
-          <torusGeometry args={[1.25, 0.036, 16, 180]} />
-          <meshStandardMaterial
-            color="#dfe1e2"
-            metalness={1}
-            roughness={0.2}
-            emissive="#8f7c5c"
-            emissiveIntensity={allFound ? 1.4 : 0.55}
-          />
-        </mesh>
-        <mesh rotation={[0, 0, Math.PI / 2]}>
-          <torusGeometry args={[0.82, 0.014, 10, 140]} />
-          <meshBasicMaterial
-            color={allFound ? '#f4ead6' : '#9fb2c9'}
-            transparent
-            opacity={allFound ? 0.9 : 0.45}
-            toneMapped={false}
-          />
-        </mesh>
-        <mesh>
-          <sphereGeometry args={[allFound ? 0.42 : 0.28, 32, 32]} />
-          <meshStandardMaterial
-            color="#e8d7b4"
-            emissive="#c9b58c"
-            emissiveIntensity={allFound ? 2.2 : 0.55}
-            roughness={0.25}
-            metalness={0.3}
-          />
-        </mesh>
-        {allFound && (
-          <mesh
-            position={[0, 0, 0.6]}
-            onPointerOver={(event) => {
-              event.stopPropagation();
-              setCenterHover(true);
-              document.body.style.cursor = 'pointer';
-            }}
-            onPointerOut={() => {
-              setCenterHover(false);
-              document.body.style.cursor = '';
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              document.body.style.cursor = '';
-              setHoveredWorld(null);
-              openEpilogue();
-            }}
-          >
-            <circleGeometry args={[1.6, 48]} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-          </mesh>
-        )}
+        <StillPointCore allFound={allFound} />
       </group>
 
       <StarField count={starCount} />

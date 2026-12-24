@@ -1,6 +1,6 @@
 'use client';
 
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { WORLDS, WORLD_LIST } from '@/content/worlds';
 import { navigateTo } from '@/lib/navigation';
 import { useDiscoveryStore } from '@/state/discoveryStore';
@@ -24,58 +24,24 @@ function NexusOverlay() {
 
   return (
     <div className="nexus-overlay">
-      <div className="nexus-heading">
-        <p className="kicker">The Nexus · 00</p>
-        <h1 className="nexus-title">The still point</h1>
-        <p className="nexus-sub">
-          Six passages surround the still point. Orbit, focus a gate, and enter.
-        </p>
-      </div>
+      <h1 className="sr-only">The still point</h1>
 
       <div className="nexus-bottom">
-        <div className="nexus-panel">
-          <AnimatePresence mode="wait">
-            {hovered ? (
-              <motion.div
-                key={hovered.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.32, ease: EASE }}
-              >
-                <p className="kicker">
-                  {hovered.numeral} / 06 — {hovered.epithet}
-                </p>
-                <h2 className="nexus-panel-title">{hovered.name}</h2>
-                <p className="nexus-panel-thesis">{hovered.thesis}</p>
-                <button
-                  type="button"
-                  className="btn-primary btn-compact"
-                  onClick={() => navigateTo(hovered.id)}
-                >
-                  Enter {hovered.name} <span className="btn-arrow">→</span>
-                </button>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="default"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.3 }}
-              >
-                <p className="kicker">Navigation</p>
-                <p className="nexus-panel-thesis">
-                  Drag to orbit the amphitheatre. Scroll to move closer. Hover a gate
-                  to read its signal, then click to cross.
-                </p>
-                <p className="hint mono">Keys 1–6 enter directly · Arrows orbit · Index lists everything</p>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
         <div className="nexus-gates-wrap">
+          <motion.div
+            className="nexus-hover-readout"
+            initial={false}
+            animate={{ opacity: hovered ? 1 : 0, y: hovered ? 0 : 4 }}
+            transition={{ duration: 0.28, ease: EASE }}
+            aria-hidden={!hovered}
+          >
+            {hovered && (
+              <>
+                <span className="nexus-hover-num mono">{hovered.numeral} / 06</span>
+                <span className="nexus-hover-name">{hovered.name}</span>
+              </>
+            )}
+          </motion.div>
           {allFound && (
             <button type="button" className="btn-between" onClick={openEpilogue}>
               <span className="btn-between-mark" aria-hidden="true" />
