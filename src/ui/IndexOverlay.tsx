@@ -79,7 +79,6 @@ export function IndexOverlay() {
               <span className="index-num mono">00</span>
               <span className="index-body">
                 <span className="index-name">{SCENES.threshold.name}</span>
-                <span className="index-sub">{SCENES.threshold.kicker}</span>
               </span>
               <span className="index-arrow" aria-hidden="true">→</span>
             </button>
@@ -91,7 +90,6 @@ export function IndexOverlay() {
               <span className="index-num mono">00</span>
               <span className="index-body">
                 <span className="index-name">{SCENES.nexus.name}</span>
-                <span className="index-sub">{SCENES.nexus.kicker}</span>
               </span>
               <span className="index-arrow" aria-hidden="true">→</span>
             </button>
@@ -108,7 +106,6 @@ export function IndexOverlay() {
                   <span className="index-num mono">{world.numeral}</span>
                   <span className="index-body">
                     <span className="index-name">{world.name}</span>
-                    <span className="index-sub">{world.epithet}</span>
                   </span>
                   <span
                     className={`index-dot${isFound ? ' is-found' : ''}`}
@@ -160,10 +157,6 @@ export function IndexOverlay() {
                 <span className="index-arrow" aria-hidden="true">→</span>
               </button>
             </section>
-
-            <p className="index-foot mono">
-              Esc closes · 1–6 enter worlds from the Nexus · M toggles sound
-            </p>
           </aside>
         </div>
       </motion.div>

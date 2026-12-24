@@ -11,17 +11,44 @@ import {
   clamp,
   damp,
   easeOutCubic,
+  seededRandom,
   useEntrance,
+  usePrefersReducedMotion,
   useTelemetryReporter,
   useWorldInput,
 } from '@/three/hooks';
 import { useDisposable } from '@/three/useDisposable';
+import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 
-const RING_RADII = [1.7, 2.35, 3.0];
-const RING_SPEEDS = [1, -1.25, 1.75];
+/**
+ * Geometria — an observatory of proportions.
+ *
+ * An armillary of engraved luminous rings hangs in a hall of light arches,
+ * aimed at a sealed far door. Drag (or flick) to turn the three marked rings;
+ * when all three marks meet the vertical seam, the far wall remembers it was
+ * a door and slides open, flooding the engraved floor with light.
+ */
+
+const RING_SPECS = [
+  { inner: 1.24, outer: 1.37, ticks: 60, speed: 1, tiltX: 0.11, tiltY: -0.05, color: '#a6ecd6', sat: '#f4e2b8' },
+  { inner: 1.7, outer: 1.81, ticks: 48, speed: -1.25, tiltX: -0.14, tiltY: 0.09, color: '#f0d9a4', sat: '#d8f0e4' },
+  { inner: 2.17, outer: 2.26, ticks: 36, speed: 1.75, tiltX: 0.08, tiltY: 0.13, color: '#dce9f4', sat: '#f2e6c8' },
+];
+const LIMB = { inner: 2.68, outer: 2.76, ticks: 72, color: '#7fd0b4', tiltX: 0.05, tiltY: -0.03 };
+const SAT_ANGLES = [2.35, 4.55];
 const T_GOAL = 1.8;
 const ALIGN_TOLERANCE = 0.3;
+const ARM_Y = 4.05;
+const ARM_Z = 1.9;
+const BAY_Z = [2.0, -1.75, -5.5, -9.25, -13.0, -16.75, -20.5, -24.25, -28.0];
+const DOOR_Z = -31.4;
+const SHAFTS: Array<[number, number, number]> = [
+  [-3.1, -2.6, 0.14],
+  [3.0, -8.4, -0.16],
+  [-2.9, -14.2, 0.12],
+  [3.2, -19.6, -0.14],
+];
 
 const FLOOR_VERTEX = /* glsl */ `
 varying vec3 vWorld;
@@ -36,26 +63,184 @@ const FLOOR_FRAGMENT = /* glsl */ `
 precision highp float;
 varying vec3 vWorld;
 uniform float uTime;
+uniform float uAlign;
 uniform float uOpen;
 ${NOISE_2D}
+
+float hair(float d, float w) {
+  float t = d / w;
+  return exp(-t * t);
+}
+
 void main() {
   vec2 p = vWorld.xz;
-  vec2 tile = vec2(2.4, 3.0);
-  vec2 q = abs(fract(p / tile + 0.5) - 0.5);
-  float line = 1.0 - smoothstep(0.0, 0.012, min(q.x, q.y));
-  float n = fbm(p * 0.32 + vec2(uTime * 0.008, 0.0));
-  vec3 base = vec3(0.017, 0.021, 0.024);
-  vec3 col = base * (0.8 + 0.45 * n);
-  col += vec3(0.32, 0.42, 0.38) * line * 0.16 * smoothstep(-2.0, -24.0, p.y);
-  float farGlow = exp(-length(vec2(p.x, (p.y + 29.0) * 0.28)) * 0.2);
-  col += vec3(0.42, 0.55, 0.48) * farGlow * (0.1 + uOpen * 0.38);
-  col += vec3(0.05, 0.07, 0.065) * exp(-abs(p.x) * 0.35) * exp(-abs(p.y + 8.0) * 0.05) * 0.5;
-  float fade = smoothstep(48.0, 12.0, abs(p.y + 12.0) + abs(p.x) * 0.3);
+  vec2 c = p - vec2(0.0, -4.5);
+  float r = length(c);
+  float a = atan(c.y, c.x);
+  float heat = 0.36 + 0.5 * uAlign + 0.8 * uOpen;
+
+  vec3 jade = vec3(0.42, 0.95, 0.76);
+  vec3 gold = vec3(1.0, 0.86, 0.6);
+  vec3 lineCol = mix(jade, gold, clamp(uOpen, 0.0, 1.0));
+
+  float lines = 0.0;
+  lines += hair(r - 3.3, 0.016) * 0.95;
+  lines += hair(r - 4.1, 0.014) * 0.55;
+  lines += hair(r - 5.7, 0.018) * 0.9;
+
+  // Interlocking hexagons inscribed in the 4.1 circle.
+  float seg = 1.04719755;
+  float ca1 = mod(a + seg * 0.5, seg) - seg * 0.5;
+  float hex1 = 4.1 * 0.8660254 / max(cos(ca1), 0.001);
+  lines += hair(r - hex1, 0.015) * 0.6;
+  float ca2 = mod(a, seg) - seg * 0.5;
+  float hex2 = 4.1 * 0.8660254 / max(cos(ca2), 0.001);
+  lines += hair(r - hex2, 0.015) * 0.6;
+
+  // 12 radial spokes between the inner circle and the outer limb.
+  float spokeA = 6.2831853 / 12.0;
+  float spokeD = abs(fract(a / spokeA + 0.5) - 0.5) * spokeA * r;
+  lines += hair(spokeD, 0.017) * smoothstep(3.28, 3.44, r) * (1.0 - smoothstep(5.56, 5.74, r)) * 0.55;
+
+  // 72 engraved ticks along the outer band.
+  float tickA = 6.2831853 / 72.0;
+  float tickD = abs(fract(a / tickA + 0.5) - 0.5) * tickA * r;
+  lines += hair(tickD, 0.014) * smoothstep(5.68, 5.76, r) * (1.0 - smoothstep(5.94, 6.04, r)) * 0.7;
+
+  // Slow survey sweep.
+  float sweep = mod(a - uTime * 0.16, 6.2831853);
+  float arm = exp(-sweep * 2.2) * smoothstep(1.4, 3.4, r) * (1.0 - smoothstep(5.4, 5.9, r));
+  lines += arm * (0.1 + 0.13 * uAlign);
+
+  float grain = fbm(p * 0.21 + vec2(uTime * 0.005, 0.0));
+  vec3 col = vec3(0.013, 0.017, 0.021) * (0.72 + 0.55 * grain);
+  col += lineCol * lines * heat;
+
+  // Pool of light beneath the armillary.
+  vec2 armP = p - vec2(0.0, 1.6);
+  col += mix(jade, gold, uOpen) * exp(-length(armP) * 0.46) * (0.07 + 0.09 * uAlign + 0.18 * uOpen);
+
+  // Aisle of light spilling from the far door.
+  float z = p.y;
+  float aisle = exp(-abs(p.x) * 0.5) * smoothstep(-32.0, -24.0, z) * (1.0 - smoothstep(-3.0, 3.0, z));
+  col += vec3(0.96, 0.9, 0.76) * aisle * (0.03 + 0.32 * uOpen);
+  float doorPool = exp(-length(vec2(p.x * 0.42, z + 31.0)) * 0.26);
+  col += vec3(0.95, 0.88, 0.74) * doorPool * (0.03 + 0.26 * uOpen);
+
+  float fade = 1.0 - smoothstep(24.0, 50.0, abs(z + 8.0) + abs(p.x) * 0.3);
   gl_FragColor = vec4(col * fade, 1.0);
 }
 `;
 
-const APERTURE_VERTEX = /* glsl */ `
+const RING_VERTEX = /* glsl */ `
+varying vec2 vP;
+void main() {
+  vP = position.xy;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const RING_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vP;
+uniform float uInner;
+uniform float uOuter;
+uniform float uTicks;
+uniform float uGlow;
+uniform float uMark;
+uniform vec3 uColor;
+
+const float PI = 3.14159265;
+
+float hair(float d, float w) {
+  float t = d / w;
+  return exp(-t * t);
+}
+
+void main() {
+  float r = length(vP);
+  float a = atan(vP.y, vP.x);
+  float w = uOuter - uInner;
+  float x = (r - uInner) / w;
+
+  float edge = hair(x * w, 0.0055) + hair((1.0 - x) * w, 0.0055);
+  float glass = smoothstep(0.0, 0.3, x) * (1.0 - smoothstep(0.7, 1.0, x)) * 0.1;
+
+  // Engraved ticks across the outer part of the band.
+  float cell = (a + PI) / (2.0 * PI) * uTicks;
+  float boundary = smoothstep(0.42, 0.5, abs(fract(cell) - 0.5));
+  float major = step(mod(floor(cell + 0.5), 6.0), 0.5);
+  float tickBand = smoothstep(0.52, 0.74, x) * (1.0 - smoothstep(0.9, 1.0, x));
+  float ticks = boundary * tickBand * 0.5;
+  ticks += boundary * major * smoothstep(0.3, 0.44, x) * (1.0 - smoothstep(0.86, 0.96, x)) * 0.55;
+
+  // Marker at local top with a short comet trail and flanking notches.
+  float da = atan(sin(a - PI * 0.5), cos(a - PI * 0.5));
+  float arc = da * r;
+  float a1 = arc / 0.05;
+  float a2 = arc / 0.3;
+  float a3 = arc / 0.85;
+  float a4 = (abs(arc) - 0.085) / 0.012;
+  float bead = exp(-a1 * a1);
+  float halo = exp(-a2 * a2) * 0.45;
+  float trail = exp(-a3 * a3) * (1.0 - smoothstep(-0.9, 0.0, da)) * 0.45;
+  float notch = exp(-a4 * a4);
+  float mid = smoothstep(0.12, 0.42, x) * (1.0 - smoothstep(0.58, 0.88, x));
+  float mark = (bead * 1.7 + halo + trail + notch * mid * 0.6) * uMark;
+
+  float heat = 0.8 + 0.55 * uGlow;
+  vec3 base = mix(uColor, vec3(1.0, 0.88, 0.64), clamp(uGlow * 0.65, 0.0, 0.9));
+  vec3 hot = vec3(1.0, 0.96, 0.86);
+  float body = edge * heat + glass * (0.6 + 0.9 * uGlow) + ticks * (0.62 + 0.65 * uGlow);
+  float markGain = (0.8 + 0.35 * uGlow) * uMark;
+  vec3 col = base * body + mix(base, hot, clamp(bead, 0.0, 1.0)) * mark * markGain;
+  gl_FragColor = vec4(col, clamp(body + mark * markGain, 0.0, 1.0));
+}
+`;
+
+const ARCH_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vP;
+uniform float uLit;
+uniform float uTime;
+uniform float uSolved;
+uniform float uHalfW;
+uniform float uSpring;
+uniform float uLift;
+
+float archDist(vec2 p, float hw, float spring) {
+  if (p.y <= spring) return abs(abs(p.x) - hw);
+  return abs(length(vec2(p.x, p.y - spring)) - hw);
+}
+
+void main() {
+  vec2 p = vP + vec2(0.0, uLift);
+  float d1 = archDist(p, uHalfW, uSpring);
+  float d2 = archDist(p, uHalfW - 0.34, uSpring);
+  float t1 = d1 / 0.042;
+  float t2 = d2 / 0.024;
+  float l1 = exp(-t1 * t1);
+  float l2 = exp(-t2 * t2);
+  float halo = exp(-d1 * 2.0) * 0.2;
+
+  vec2 apex = p - vec2(0.0, uSpring + uHalfW);
+  float kd = abs(apex.x) + abs(apex.y);
+  float kt = kd / 0.09;
+  float key = exp(-kt * kt);
+
+  float legs = 1.0 - smoothstep(0.0, uSpring, p.y);
+  float strength = l1 * (0.5 + 0.4 * legs) + l2 * 0.4 + halo + key * 0.85;
+  strength *= uLit;
+
+  float shimmer = 0.86 + 0.14 * sin(p.y * 1.5 - uTime * 1.3 + p.x * 0.35);
+  vec3 jade = vec3(0.42, 0.95, 0.76);
+  vec3 gold = vec3(1.0, 0.86, 0.6);
+  vec3 col = mix(jade, gold, clamp(uSolved * 0.8 + uLit * 0.18, 0.0, 1.0));
+  gl_FragColor = vec4(col * strength * shimmer * 1.7, clamp(strength, 0.0, 1.0));
+}
+`;
+
+const SEAM_VERTEX = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vUv = uv;
@@ -63,130 +248,221 @@ void main() {
 }
 `;
 
-const APERTURE_FRAGMENT = /* glsl */ `
+const SEAM_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform float uStrength;
+uniform float uTime;
+void main() {
+  vec2 p = vUv - 0.5;
+  float ct = p.x / 0.045;
+  float core = exp(-ct * ct);
+  float halo = exp(-abs(p.x) * 5.0) * 0.3;
+  float vertical = 1.0 - smoothstep(0.18, 0.5, abs(p.y));
+  float shimmer = 0.86 + 0.14 * sin(p.y * 26.0 - uTime * 1.4);
+  float a = (core + halo) * vertical * uStrength;
+  vec3 col = mix(vec3(0.68, 0.86, 0.78), vec3(1.0, 0.93, 0.78), core);
+  gl_FragColor = vec4(col * (1.15 + core * 0.9) * shimmer, clamp(a, 0.0, 1.0));
+}
+`;
+
+const GLOW_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform vec3 uColor;
+uniform float uStrength;
+void main() {
+  vec2 p = vUv - 0.5;
+  float d = length(p) * 2.0;
+  float g = max(0.0, 1.0 - d);
+  g = g * g * g;
+  float core = exp(-d * d * 30.0);
+  float v = g * 0.55 + core;
+  gl_FragColor = vec4(uColor * v * uStrength, v * uStrength);
+}
+`;
+
+const PORTAL_FRAGMENT = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 uniform float uTime;
 uniform float uOpen;
-uniform float uSpread;
-uniform float uIntensity;
-uniform vec3 uColorA;
-uniform vec3 uColorB;
 ${NOISE_2D}
 void main() {
   vec2 p = vUv - 0.5;
-  float core = exp(-abs(p.x) * uSpread);
-  float halo = exp(-abs(p.x) * uSpread * 0.2) * 0.45;
-  float vertical = smoothstep(0.5, 0.07, abs(p.y));
-  float n = fbm(vec2(p.x * 6.0 + uTime * 0.04, p.y * 4.0 - uTime * 0.05));
-  float streak = smoothstep(0.35, 0.85, n) * exp(-abs(p.x) * uSpread * 0.55) * 0.35;
-  vec3 col = mix(uColorA, uColorB, core) * (core * 1.4 + halo * 0.65 + streak);
-  float alpha = clamp((core + halo * 0.55 + streak) * vertical * uOpen, 0.0, 1.0);
-  gl_FragColor = vec4(col * uIntensity, alpha);
+  float px = abs(p.x);
+  float ct = px / 0.05;
+  float core = exp(-ct * ct);
+  float halo = exp(-px * 5.5) * 0.42;
+  float vertical = 1.0 - smoothstep(0.4, 0.5, abs(p.y));
+  float n = fbm(vec2(p.x * 12.0 + uTime * 0.05, p.y * 2.4 - uTime * 0.11));
+  float rays = smoothstep(0.42, 0.9, n) * exp(-px * 3.0) * 0.5;
+  vec3 col = mix(vec3(0.7, 0.9, 0.8), vec3(1.0, 0.96, 0.86), core);
+  float a = clamp((core * 1.4 + halo + rays) * vertical * uOpen, 0.0, 1.0);
+  gl_FragColor = vec4(col * (1.3 + 1.6 * core) * (0.3 + uOpen), a);
 }
 `;
 
-const SHAFT_VERTEX = APERTURE_VERTEX;
+const STRIP_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform float uOpen;
+uniform float uTime;
+void main() {
+  vec2 p = vUv - 0.5;
+  float ct = p.x / 0.03;
+  float core = exp(-ct * ct);
+  float halo = exp(-abs(p.x) * 4.0) * 0.28;
+  float along = 1.0 - smoothstep(0.25, 0.5, abs(p.y));
+  float flow = 0.85 + 0.15 * sin(vUv.y * 60.0 - uTime * 1.6);
+  float a = clamp((core + halo) * along * flow * uOpen, 0.0, 1.0);
+  gl_FragColor = vec4(vec3(0.98, 0.93, 0.8) * (1.0 + core * 1.2), a);
+}
+`;
 
 const SHAFT_FRAGMENT = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 uniform float uTime;
 uniform float uStrength;
+uniform float uSeed;
 ${NOISE_2D}
 void main() {
   vec2 p = vUv - 0.5;
-  float horizontal = exp(-abs(p.x) * 5.0);
-  float vertical = smoothstep(0.5, 0.02, abs(p.y + 0.12));
-  float n = fbm(vec2(p.x * 5.0 + uTime * 0.03, p.y * 2.0 - uTime * 0.04));
-  float dust = 0.65 + 0.35 * n;
-  vec3 col = vec3(0.62, 0.78, 0.7) * (0.55 + 0.45 * n);
+  float horizontal = exp(-abs(p.x) * 6.5);
+  float vertical = 1.0 - smoothstep(0.05, 0.5, abs(p.y + 0.08));
+  float n = fbm(vec2(p.x * 4.0 + uTime * 0.03 + uSeed, p.y * 1.8 - uTime * 0.05));
+  float dust = 0.55 + 0.45 * n;
+  vec3 col = vec3(0.42, 0.92, 0.76) * (0.6 + 0.55 * n);
   float alpha = horizontal * vertical * dust * uStrength;
   gl_FragColor = vec4(col * 1.15, alpha);
+}
+`;
+
+const DUST_VERTEX = /* glsl */ `
+attribute float aSeed;
+attribute float aSize;
+uniform float uTime;
+uniform float uPixelRatio;
+varying float vSeed;
+void main() {
+  vSeed = aSeed;
+  vec3 p = position;
+  p.x += sin(uTime * 0.12 + aSeed * 37.0) * 0.35;
+  p.y += sin(uTime * 0.09 + aSeed * 53.0) * 0.3;
+  p.z += cos(uTime * 0.07 + aSeed * 19.0) * 0.4;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / max(1.0, -mv.z)), 1.0, 6.0);
+}
+`;
+
+const DUST_FRAGMENT = /* glsl */ `
+precision highp float;
+varying float vSeed;
+uniform float uHeat;
+uniform float uTime;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float d = length(c);
+  if (d > 0.5) discard;
+  float a = 1.0 - smoothstep(0.0, 0.5, d);
+  vec3 cool = vec3(0.6, 0.8, 0.72);
+  vec3 warm = vec3(0.98, 0.9, 0.72);
+  vec3 col = mix(cool, warm, smoothstep(0.5, 1.0, vSeed) * 0.6 + uHeat * 0.3);
+  float twinkle = 0.62 + 0.38 * sin(uTime * 0.8 + vSeed * 41.0);
+  gl_FragColor = vec4(col * (0.7 + 0.7 * uHeat), a * a * 0.75 * twinkle);
 }
 `;
 
 function Colonnade() {
   const shaftRef = useRef<THREE.InstancedMesh>(null);
   const baseRef = useRef<THREE.InstancedMesh>(null);
-  const capitalRef = useRef<THREE.InstancedMesh>(null);
+  const capRef = useRef<THREE.InstancedMesh>(null);
   const stripRef = useRef<THREE.InstancedMesh>(null);
-
-  const columns = useMemo(() => {
-    const list: Array<[number, number]> = [];
-    for (let z = 3; z >= -27; z -= 3) {
-      list.push([-4.6, z], [4.6, z]);
-    }
-    return list;
-  }, []);
+  const count = BAY_Z.length * 2;
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     const apply = (
       mesh: THREE.InstancedMesh | null,
-      position: (x: number, z: number) => [number, number, number],
-      scale: [number, number, number],
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      index: number,
     ) => {
       if (!mesh) return;
-      columns.forEach(([x, z], index) => {
-        dummy.position.set(...position(x, z));
-        dummy.scale.set(...scale);
-        dummy.rotation.set(0, 0, 0);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(index, dummy.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
+      dummy.position.set(x, y, z);
+      dummy.scale.set(sx, sy, sz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(index, dummy.matrix);
     };
-
-    apply(shaftRef.current, (x, z) => [x, 4.3, z], [0.62, 8.0, 0.62]);
-    apply(baseRef.current, (x, z) => [x, 0.16, z], [1.0, 0.32, 1.0]);
-    apply(capitalRef.current, (x, z) => [x, 8.44, z], [1.02, 0.3, 1.02]);
-    apply(
-      stripRef.current,
-      (x, z) => [x + (x < 0 ? 0.32 : -0.32), 4.3, z],
-      [0.025, 7.5, 0.05],
-    );
-  }, [columns]);
-
-  const count = columns.length;
+    BAY_Z.forEach((z, bay) => {
+      [-1, 1].forEach((side, k) => {
+        const index = bay * 2 + k;
+        const x = side * 4.85;
+        apply(shaftRef.current, x, 4.3, z, 0.46, 8.6, 0.46, index);
+        apply(baseRef.current, x, 0.15, z, 0.82, 0.3, 0.82, index);
+        apply(capRef.current, x, 8.62, z, 0.76, 0.26, 0.76, index);
+        apply(stripRef.current, x - side * 0.25, 4.3, z, 0.028, 7.8, 0.06, index);
+      });
+    });
+    [shaftRef, baseRef, capRef, stripRef].forEach((ref) => {
+      if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
+    });
+  }, []);
 
   return (
     <group>
       <instancedMesh ref={shaftRef} args={[undefined, undefined, count]}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#101419" metalness={0.82} roughness={0.3} />
+        <meshStandardMaterial color="#0d1116" metalness={0.86} roughness={0.32} />
       </instancedMesh>
       <instancedMesh ref={baseRef} args={[undefined, undefined, count]}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#0c0f13" metalness={0.82} roughness={0.34} />
+        <meshStandardMaterial color="#0a0d11" metalness={0.82} roughness={0.36} />
       </instancedMesh>
-      <instancedMesh ref={capitalRef} args={[undefined, undefined, count]}>
+      <instancedMesh ref={capRef} args={[undefined, undefined, count]}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#151a1f" metalness={0.86} roughness={0.28} />
+        <meshStandardMaterial color="#12171d" metalness={0.88} roughness={0.28} />
       </instancedMesh>
       <instancedMesh ref={stripRef} args={[undefined, undefined, count]}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshBasicMaterial color="#a9c6b6" transparent opacity={0.5} toneMapped={false} />
+        <meshBasicMaterial color="#8fe6cb" transparent opacity={0.55} toneMapped={false} />
       </instancedMesh>
     </group>
   );
 }
 
 export function GeometriaScene() {
+  const quality = useEffectiveQuality();
+  const dustCount = quality === 'high' ? 520 : quality === 'balanced' ? 360 : 180;
   const input = useWorldInput();
   const entrance = useEntrance(1.8);
   const report = useTelemetryReporter();
+  const reducedMotion = usePrefersReducedMotion();
   const { camera } = useThree();
   const ringRefs = useRef<Array<THREE.Group | null>>([]);
-  const apertureLight = useRef<THREE.PointLight>(null);
+  const limbRef = useRef<THREE.Group>(null);
+  const nucleusLight = useRef<THREE.PointLight>(null);
+  const doorLight = useRef<THREE.PointLight>(null);
+  const doorLeft = useRef<THREE.Mesh>(null);
+  const doorRight = useRef<THREE.Mesh>(null);
 
   const state = useRef({
     nx: 0,
     ny: 0,
     t: 0,
+    vel: 0,
     walk: 0,
     alignTime: 0,
     solved: 0,
+    heat: 0,
+    pulse: 0,
     discovered: false,
     tension: -1,
   });
@@ -198,49 +474,8 @@ export function GeometriaScene() {
         fragmentShader: FLOOR_FRAGMENT,
         uniforms: {
           uTime: { value: 0 },
+          uAlign: { value: 0 },
           uOpen: { value: 0 },
-        },
-      }),
-    [],
-  );
-
-  const apertureInner = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: APERTURE_VERTEX,
-        fragmentShader: APERTURE_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uTime: { value: 0 },
-          uOpen: { value: 0 },
-          uSpread: { value: 5.0 },
-          uIntensity: { value: 1.9 },
-          uColorA: { value: new THREE.Color('#a9c6b6') },
-          uColorB: { value: new THREE.Color('#f3f0e2') },
-        },
-      }),
-    [],
-  );
-
-  const apertureHalo = useDisposable(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: APERTURE_VERTEX,
-        fragmentShader: APERTURE_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uTime: { value: 0 },
-          uOpen: { value: 0 },
-          uSpread: { value: 2.2 },
-          uIntensity: { value: 0.6 },
-          uColorA: { value: new THREE.Color('#7fa695') },
-          uColorB: { value: new THREE.Color('#c9b58c') },
         },
       }),
     [],
@@ -249,19 +484,66 @@ export function GeometriaScene() {
   const seamMaterial = useDisposable(
     () =>
       new THREE.ShaderMaterial({
-        vertexShader: APERTURE_VERTEX,
-        fragmentShader: APERTURE_FRAGMENT,
+        vertexShader: SEAM_VERTEX,
+        fragmentShader: SEAM_FRAGMENT,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         uniforms: {
           uTime: { value: 0 },
-          uOpen: { value: 0.3 },
-          uSpread: { value: 6.5 },
-          uIntensity: { value: 1.2 },
-          uColorA: { value: new THREE.Color('#a9c6b6') },
-          uColorB: { value: new THREE.Color('#f2ebd9') },
+          uStrength: { value: 0.22 },
+        },
+      }),
+    [],
+  );
+
+  const glowMaterial = useDisposable(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: SEAM_VERTEX,
+        fragmentShader: GLOW_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uColor: { value: new THREE.Color('#d6e8d8') },
+          uStrength: { value: 0.45 },
+        },
+      }),
+    [],
+  );
+
+  const portalMaterial = useDisposable(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: SEAM_VERTEX,
+        fragmentShader: PORTAL_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uOpen: { value: 0 },
+        },
+      }),
+    [],
+  );
+
+  const stripMaterial = useDisposable(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: SEAM_VERTEX,
+        fragmentShader: STRIP_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uOpen: { value: 0 },
         },
       }),
     [],
@@ -270,7 +552,7 @@ export function GeometriaScene() {
   const shaftMaterial = useDisposable(
     () =>
       new THREE.ShaderMaterial({
-        vertexShader: SHAFT_VERTEX,
+        vertexShader: SEAM_VERTEX,
         fragmentShader: SHAFT_FRAGMENT,
         transparent: true,
         depthWrite: false,
@@ -278,30 +560,118 @@ export function GeometriaScene() {
         side: THREE.DoubleSide,
         uniforms: {
           uTime: { value: 0 },
-          uStrength: { value: 0.26 },
+          uStrength: { value: 0.16 },
+          uSeed: { value: 0 },
         },
       }),
     [],
   );
 
-  const ringMaterial = useDisposable(
+  const ringMaterials = useMemo(() => {
+    const specs = [
+      ...RING_SPECS.map((spec) => ({
+        inner: spec.inner,
+        outer: spec.outer,
+        ticks: spec.ticks,
+        color: spec.color,
+        mark: 1,
+      })),
+      { inner: LIMB.inner, outer: LIMB.outer, ticks: LIMB.ticks, color: LIMB.color, mark: 0.5 },
+    ];
+    return specs.map(
+      (spec) =>
+        new THREE.ShaderMaterial({
+          vertexShader: RING_VERTEX,
+          fragmentShader: RING_FRAGMENT,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uInner: { value: spec.inner },
+            uOuter: { value: spec.outer },
+            uTicks: { value: spec.ticks },
+            uGlow: { value: 0 },
+            uMark: { value: spec.mark },
+            uColor: { value: new THREE.Color(spec.color) },
+          },
+        }),
+    );
+  }, []);
+
+  const archMaterials = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#d6dadf',
-        metalness: 1,
-        roughness: 0.24,
-        emissive: '#4d5c56',
-        emissiveIntensity: 0.4,
-      }),
+      BAY_Z.map(
+        () =>
+          new THREE.ShaderMaterial({
+            vertexShader: RING_VERTEX,
+            fragmentShader: ARCH_FRAGMENT,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            uniforms: {
+              uLit: { value: 0.16 },
+              uTime: { value: 0 },
+              uSolved: { value: 0 },
+              uHalfW: { value: 4.85 },
+              uSpring: { value: 3.35 },
+              uLift: { value: 4.9 },
+            },
+          }),
+      ),
     [],
+  );
+
+  const dust = useMemo(() => {
+    const random = seededRandom(2027);
+    const positions = new Float32Array(dustCount * 3);
+    const seeds = new Float32Array(dustCount);
+    const sizes = new Float32Array(dustCount);
+    for (let i = 0; i < dustCount; i += 1) {
+      positions[i * 3] = (random() - 0.5) * 10.6;
+      positions[i * 3 + 1] = 0.25 + random() * 8.8;
+      positions[i * 3 + 2] = -29 + random() * 34;
+      seeds[i] = random();
+      sizes[i] = 1.0 + random() * 2.6;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: DUST_VERTEX,
+      fragmentShader: DUST_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: 1.4 },
+        uHeat: { value: 0.3 },
+      },
+    });
+    return { geo, mat };
+  }, [dustCount]);
+
+  useEffect(
+    () => () => {
+      ringMaterials.forEach((material) => material.dispose());
+      archMaterials.forEach((material) => material.dispose());
+      dust.geo.dispose();
+      dust.mat.dispose();
+    },
+    [ringMaterials, archMaterials, dust],
   );
 
   const target = useMemo(() => new THREE.Vector3(), []);
 
   useWorldCommand('geometria', (command) => {
-    if (command === 'reset' && state.current.solved < 0.5) {
-      state.current.t = 0;
-      state.current.alignTime = 0;
+    const s = state.current;
+    if (command === 'reset' && s.solved < 0.5) {
+      s.t = 0;
+      s.vel = 0;
+      s.alignTime = 0;
     }
   });
 
@@ -314,25 +684,45 @@ export function GeometriaScene() {
 
   useFrame((frameState, delta) => {
     const dt = Math.min(delta, 0.05);
-    const time = frameState.clock.elapsedTime;
+    const rawTime = frameState.clock.elapsedTime;
+    const time = reducedMotion.current ? rawTime * 0.25 : rawTime;
     const inp = input.current;
     const s = state.current;
 
     s.nx = damp(s.nx, inp.nx, 2.2, dt);
     s.ny = damp(s.ny, inp.ny, 2.2, dt);
 
+    // Rings carry inertia: drag to turn them, release to let them coast.
     if (s.solved < 0.5) {
-      if (inp.down) s.t += inp.dx * 0.0062;
-      if (inp.keys.has('arrowleft') || inp.keys.has('a')) s.t -= dt * 1.1;
-      if (inp.keys.has('arrowright') || inp.keys.has('d')) s.t += dt * 1.1;
+      if (inp.down) {
+        const deltaT = inp.dx * 0.0062;
+        s.t += deltaT;
+        s.vel = clamp(damp(s.vel, deltaT / Math.max(dt, 0.001), 16, dt), -5.5, 5.5);
+      } else {
+        s.t += s.vel * dt;
+        s.vel *= Math.exp(-dt * 1.4);
+      }
+      if (inp.keys.has('arrowleft') || inp.keys.has('a')) {
+        s.t -= dt * 1.1;
+        s.vel = 0;
+      }
+      if (inp.keys.has('arrowright') || inp.keys.has('d')) {
+        s.t += dt * 1.1;
+        s.vel = 0;
+      }
+    } else {
+      s.vel = 0;
     }
+    if (inp.tap > 0) s.pulse = 1;
+    s.pulse = Math.max(0, s.pulse - dt * 2.2);
+
     s.walk = clamp(s.walk + inp.wheel * 0.0011, 0, 1);
     inp.dx = 0;
     inp.dy = 0;
     inp.wheel = 0;
     inp.tap = 0;
 
-    const angles = RING_SPEEDS.map((speed) => speed * (s.t - T_GOAL));
+    const angles = RING_SPECS.map((spec) => spec.speed * (s.t - T_GOAL));
     let alignedCount = 0;
     angles.forEach((angle) => {
       const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -344,6 +734,7 @@ export function GeometriaScene() {
       if (s.alignTime > 0.65) {
         s.discovered = true;
         s.t = T_GOAL;
+        s.vel = 0;
         unlockFragment('geometria');
       }
     } else if (s.solved < 0.5) {
@@ -354,32 +745,71 @@ export function GeometriaScene() {
 
     if (s.solved > 0.5) {
       s.t = damp(s.t, T_GOAL, 4, dt);
+      s.vel = 0;
     }
 
+    const align = alignedCount / 3;
+    s.heat = damp(s.heat, Math.max(align, s.solved), 3.5, dt);
+    const pulse = s.pulse * s.pulse;
+
+    // Armillary: each ring spins in its own plane, then tilts toward the pointer.
+    const tiltX = s.ny * 0.07;
+    const tiltY = s.nx * 0.11;
     ringRefs.current.forEach((ring, index) => {
       if (!ring) return;
-      ring.rotation.z = RING_SPEEDS[index] * (s.t - T_GOAL) + s.solved * 0.04 * Math.sin(time * 0.5 + index);
+      const spec = RING_SPECS[index];
+      if (!spec) return;
+      const angle = spec.speed * (s.t - T_GOAL) + s.solved * 0.028 * Math.sin(time * 0.45 + index * 1.7);
+      ring.rotation.set(spec.tiltX + tiltX, spec.tiltY + tiltY, angle);
     });
-
-    ringMaterial.emissiveIntensity = 0.35 + (alignedCount / 3) * 0.3 + s.solved * 1.5;
-    shaftMaterial.uniforms.uTime.value = time;
-    shaftMaterial.uniforms.uStrength.value = 0.22 + (alignedCount / 3) * 0.1 + s.solved * 0.42;
-    floorMaterial.uniforms.uTime.value = time;
-    floorMaterial.uniforms.uOpen.value = s.solved;
-    apertureInner.uniforms.uTime.value = time;
-    apertureInner.uniforms.uOpen.value = s.solved;
-    apertureHalo.uniforms.uTime.value = time;
-    apertureHalo.uniforms.uOpen.value = s.solved;
-    seamMaterial.uniforms.uTime.value = time;
-    seamMaterial.uniforms.uOpen.value = 0.3 + (alignedCount / 3) * 0.28 + s.solved * 0.55;
-    if (apertureLight.current) {
-      apertureLight.current.intensity = 20 + s.solved * 180;
+    if (limbRef.current) {
+      limbRef.current.rotation.set(LIMB.tiltX + tiltX, LIMB.tiltY + tiltY, 0);
     }
 
+    const glow = align * 0.65 + s.solved * 0.95 + pulse * 0.35;
+    ringMaterials.forEach((material) => {
+      material.uniforms.uGlow.value = glow;
+    });
+
+    floorMaterial.uniforms.uTime.value = time;
+    floorMaterial.uniforms.uAlign.value = s.heat;
+    floorMaterial.uniforms.uOpen.value = s.solved;
+    seamMaterial.uniforms.uTime.value = time;
+    seamMaterial.uniforms.uStrength.value = 0.22 + align * 0.4 + s.solved * 0.62 + pulse * 0.4;
+    glowMaterial.uniforms.uStrength.value = 0.45 + align * 0.3 + s.solved * 0.5 + pulse * 0.6;
+    portalMaterial.uniforms.uTime.value = time;
+    portalMaterial.uniforms.uOpen.value = s.solved;
+    stripMaterial.uniforms.uTime.value = time;
+    stripMaterial.uniforms.uOpen.value = s.solved;
+
+    shaftMaterial.uniforms.uTime.value = time;
+    shaftMaterial.uniforms.uStrength.value = 0.15 + align * 0.14 + s.solved * 0.24 + pulse * 0.1;
+
+    archMaterials.forEach((material, i) => {
+      const wave = clamp(s.solved * 1.8 - i * 0.085, 0, 1);
+      const breathe = 0.05 * Math.sin(time * 0.8 - i * 0.55) * (0.35 + align);
+      material.uniforms.uLit.value = 0.3 + align * (0.42 - i * 0.015) + wave * 1.1 + breathe;
+      material.uniforms.uSolved.value = s.solved;
+      material.uniforms.uTime.value = time;
+    });
+
+    dust.mat.uniforms.uTime.value = time;
+    dust.mat.uniforms.uPixelRatio.value = frameState.gl.getPixelRatio();
+    dust.mat.uniforms.uHeat.value = 0.3 + align * 0.4 + s.solved * 0.55;
+
+    if (nucleusLight.current) {
+      nucleusLight.current.intensity = 14 + align * 14 + s.solved * 26 + pulse * 18;
+    }
+    if (doorLight.current) {
+      doorLight.current.intensity = 18 + s.solved * 210;
+    }
+    if (doorLeft.current) doorLeft.current.position.x = -(5.0 + s.solved * 2.7);
+    if (doorRight.current) doorRight.current.position.x = 5.0 + s.solved * 2.7;
+
     const e = easeOutCubic(entrance.current);
-    const camZ = 11.4 - s.walk * 4.2 + (1 - e) * 4.6;
-    camera.position.set(s.nx * 0.5 + (1 - e) * 0.2, 2.9 + s.ny * 0.25 + (1 - e) * 0.4, camZ);
-    target.set(0, 3.9 - s.walk * 0.4, -4.0 - s.walk * 4.4);
+    const camZ = 12.0 - s.walk * 4.4 + (1 - e) * 4.8;
+    camera.position.set(s.nx * 0.55 + (1 - e) * 0.2, 3.2 + s.ny * 0.26 + (1 - e) * 0.45, camZ);
+    target.set(0, 3.7 - s.walk * 0.35, -4.2 - s.walk * 4.6);
     camera.lookAt(target);
     if (camera instanceof THREE.PerspectiveCamera) {
       const fov = 42 + s.walk * 2.2;
@@ -398,94 +828,118 @@ export function GeometriaScene() {
     }
   });
 
-  const shafts: Array<[number, number, number, number]> = [
-    [-2.8, 4.6, -3.5, 0.2],
-    [2.4, 4.8, -7.5, -0.17],
-    [-2.2, 4.6, -12.5, 0.14],
-    [2.9, 4.7, -17.5, -0.2],
-  ];
-
   return (
     <>
-      <ambientLight intensity={0.42} color="#a7bdb4" />
-      <directionalLight position={[-4, 12, 6]} intensity={1.15} color="#e2ece6" />
-      <directionalLight position={[5, 5, 2]} intensity={0.35} color="#c9b58c" />
+      <ambientLight intensity={0.4} color="#a7bdb4" />
+      <directionalLight position={[-4, 12, 6]} intensity={1.1} color="#e2ece6" />
+      <directionalLight position={[5, 5, 2]} intensity={0.32} color="#c9b58c" />
       <pointLight
-        ref={apertureLight}
-        position={[0, 4.2, -27]}
-        intensity={20}
-        distance={34}
+        ref={nucleusLight}
+        position={[0, ARM_Y, ARM_Z + 0.6]}
+        intensity={14}
+        distance={20}
         decay={2}
-        color="#e6f0e6"
+        color="#dff0e6"
+      />
+      <pointLight
+        ref={doorLight}
+        position={[0, 5.6, DOOR_Z + 1.6]}
+        intensity={18}
+        distance={48}
+        decay={2}
+        color="#f3ecd8"
       />
 
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -12]}>
-        <planeGeometry args={[34, 64]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -11]}>
+        <planeGeometry args={[44, 74]} />
         <primitive object={floorMaterial} attach="material" />
-      </mesh>
-
-      <mesh position={[0, 5.5, -30.5]}>
-        <boxGeometry args={[24, 15, 1.2]} />
-        <meshStandardMaterial color="#07090c" metalness={0.6} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, 4.1, -29.7]}>
-        <planeGeometry args={[4.8, 12]} />
-        <primitive object={apertureHalo} attach="material" />
-      </mesh>
-      <mesh position={[0, 4.1, -29.6]}>
-        <planeGeometry args={[0.5, 8.6]} />
-        <primitive object={apertureInner} attach="material" />
       </mesh>
 
       <Colonnade />
 
-      {[3, -3, -9, -15, -21, -27].map((z) => (
-        <group key={z}>
-          <mesh position={[0, 8.85, z]}>
-            <boxGeometry args={[11.4, 0.46, 0.95]} />
-            <meshStandardMaterial color="#0e1116" metalness={0.84} roughness={0.3} />
-          </mesh>
-          <mesh position={[0, 8.6, z + 0.4]}>
-            <boxGeometry args={[9.2, 0.025, 0.06]} />
-            <meshBasicMaterial color="#a9c6b6" transparent opacity={0.4} toneMapped={false} />
-          </mesh>
-        </group>
+      {BAY_Z.map((z, i) => (
+        <mesh key={z} position={[0, 4.9, z + 0.28]}>
+          <planeGeometry args={[10.8, 9.8]} />
+          <primitive object={archMaterials[i]} attach="material" />
+        </mesh>
       ))}
 
-      {shafts.map(([x, y, z, tilt], index) => (
-        <mesh key={index} position={[x, y, z]} rotation={[0, 0, tilt]}>
-          <planeGeometry args={[1.5, 10.5]} />
+      {SHAFTS.map(([x, z, tilt], i) => (
+        <mesh key={i} position={[x, 4.8, z]} rotation={[0, 0, tilt]}>
+          <planeGeometry args={[2.4, 9.2]} />
           <primitive object={shaftMaterial} attach="material" />
         </mesh>
       ))}
 
-      <group position={[0, 4.05, 2.3]}>
-        {RING_RADII.map((radius, index) => (
+      {/* Far wall: two slabs that slide apart when the marks align. */}
+      <mesh ref={doorLeft} position={[-5, 6.8, DOOR_Z]}>
+        <boxGeometry args={[10, 15.4, 1.2]} />
+        <meshStandardMaterial color="#080b0f" metalness={0.72} roughness={0.36} />
+      </mesh>
+      <mesh ref={doorRight} position={[5, 6.8, DOOR_Z]}>
+        <boxGeometry args={[10, 15.4, 1.2]} />
+        <meshStandardMaterial color="#080b0f" metalness={0.72} roughness={0.36} />
+      </mesh>
+      <mesh position={[0, 6.5, DOOR_Z - 0.75]}>
+        <planeGeometry args={[6.6, 13.6]} />
+        <primitive object={portalMaterial} attach="material" />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, -14.6]}>
+        <planeGeometry args={[1.4, 34]} />
+        <primitive object={stripMaterial} attach="material" />
+      </mesh>
+
+      {/* The armillary: a fixed limb, three turning rings, and a still nucleus. */}
+      <group position={[0, ARM_Y, ARM_Z]}>
+        <mesh position={[0, 0, -0.04]}>
+          <planeGeometry args={[0.6, 11.5]} />
+          <primitive object={seamMaterial} attach="material" />
+        </mesh>
+        <mesh position={[0, 0, -0.12]}>
+          <planeGeometry args={[2.6, 2.6]} />
+          <primitive object={glowMaterial} attach="material" />
+        </mesh>
+        <mesh>
+          <sphereGeometry args={[0.07, 24, 24]} />
+          <meshBasicMaterial color="#fff6e6" toneMapped={false} />
+        </mesh>
+
+        <group ref={limbRef} rotation={[LIMB.tiltX, LIMB.tiltY, 0]}>
+          <mesh>
+            <ringGeometry args={[LIMB.inner, LIMB.outer, 256, 1]} />
+            <primitive object={ringMaterials[3]} attach="material" />
+          </mesh>
+        </group>
+
+        {RING_SPECS.map((spec, index) => (
           <group
-            key={radius}
+            key={spec.inner}
             ref={(node) => {
               ringRefs.current[index] = node;
             }}
           >
             <mesh>
-              <torusGeometry args={[radius, 0.034 - index * 0.004, 16, 200]} />
-              <primitive object={ringMaterial} attach="material" />
+              <ringGeometry args={[spec.inner, spec.outer, 256, 1]} />
+              <primitive object={ringMaterials[index]} attach="material" />
             </mesh>
-            <mesh position={[0, radius, 0]}>
-              <boxGeometry args={[0.13, 0.36, 0.13]} />
-              <meshBasicMaterial color="#e6d2a8" toneMapped={false} />
-            </mesh>
-            <mesh position={[0, -radius, 0]}>
-              <boxGeometry args={[0.05, 0.16, 0.05]} />
-              <meshBasicMaterial color="#a9c6b6" transparent opacity={0.5} toneMapped={false} />
-            </mesh>
+            {SAT_ANGLES.map((angle, k) => (
+              <mesh
+                key={k}
+                position={[
+                  Math.cos(angle) * (spec.inner + spec.outer) * 0.5,
+                  Math.sin(angle) * (spec.inner + spec.outer) * 0.5,
+                  0,
+                ]}
+              >
+                <octahedronGeometry args={[0.03, 0]} />
+                <meshBasicMaterial color={spec.sat} toneMapped={false} />
+              </mesh>
+            ))}
           </group>
         ))}
-        <mesh position={[0, 2.6, -0.2]}>
-          <planeGeometry args={[0.12, 10]} />
-          <primitive object={seamMaterial} attach="material" />
-        </mesh>
       </group>
+
+      <points geometry={dust.geo} material={dust.mat} frustumCulled={false} />
     </>
   );
 }

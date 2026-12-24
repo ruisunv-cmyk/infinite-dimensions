@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { SCENES, WORLDS } from '@/content/worlds';
 import { navigateTo } from '@/lib/navigation';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
@@ -34,13 +33,6 @@ export function TopBar() {
     return () => window.removeEventListener('pointerdown', onDown);
   }, [qualityOpen]);
 
-  const location =
-    displayedWorld === 'threshold'
-      ? SCENES.threshold.name
-      : displayedWorld === 'nexus'
-        ? SCENES.nexus.name
-        : `${WORLDS[displayedWorld].numeral} / ${WORLDS[displayedWorld].name}`;
-
   return (
     <header className={`topbar${displayedWorld === 'threshold' ? ' topbar-threshold' : ''}`}>
       <button
@@ -56,11 +48,6 @@ export function TopBar() {
         </span>
         <span className="sr-only">Infinite Dimensions</span>
       </button>
-
-      <div className="topbar-location mono" aria-live="polite">
-        <span className="topbar-location-dot" aria-hidden="true" />
-        {location}
-      </div>
 
       <nav className="topbar-controls" aria-label="Experience controls">
         <button type="button" className="top-btn" onClick={openIndex}>

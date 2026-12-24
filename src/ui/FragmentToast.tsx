@@ -2,9 +2,7 @@
 
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { FRAGMENTS } from '@/content/fragments';
 import { openArchive } from '@/lib/navigation';
-import { useDiscoveryStore } from '@/state/discoveryStore';
 import { useUniverseStore } from '@/state/universeStore';
 
 const EASE = [0.16, 1, 0.3, 1] as const;
@@ -12,7 +10,6 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 export function FragmentToast() {
   const toast = useUniverseStore((state) => state.toast);
   const clearToast = useUniverseStore((state) => state.clearToast);
-  const found = useDiscoveryStore((state) => state.found);
 
   useEffect(() => {
     if (!toast) return;
@@ -38,9 +35,6 @@ export function FragmentToast() {
           Fragment {String(toast.index).padStart(2, '0')} / 06 recovered
         </p>
         <p className="fragment-toast-title">{toast.title}</p>
-        <p className="fragment-toast-meta mono">
-          {found.length} of {FRAGMENTS.length} signals in the archive
-        </p>
       </div>
       <button
         type="button"

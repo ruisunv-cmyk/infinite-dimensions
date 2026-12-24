@@ -58,18 +58,9 @@ export function EntryGate() {
           <WordmarkType />
           <span className="sr-only">Infinite Dimensions</span>
         </span>
-        <span className="mono entry-top-meta">MMXXVI · An interactive universe</span>
       </header>
 
       <div className="entry-main">
-        <motion.p
-          className="kicker"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2, duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-        >
-          A digital universe in six worlds
-        </motion.p>
         <motion.h1
           className="entry-title"
           initial={{ opacity: 0, y: 28 }}
@@ -79,23 +70,6 @@ export function EntryGate() {
           <span>Infinite</span>
           <em>Dimensions</em>
         </motion.h1>
-        <motion.p
-          className="entry-statement"
-          initial={{ opacity: 0, y: 18 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.55, duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-        >
-          Beyond space. Beyond form. Beyond existence.
-        </motion.p>
-        <motion.p
-          className="entry-desc"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.75, duration: 0.9 }}
-        >
-          An architecture of light, absence and recursion. Six worlds wait beyond
-          the threshold.
-        </motion.p>
       </div>
 
       <footer className="entry-footer">
@@ -135,10 +109,6 @@ export function EntryGate() {
             </>
           )}
         </div>
-
-        <p className="entry-meta mono">
-          Sound recommended · Headphones optional · Reading Mode always available
-        </p>
       </footer>
     </motion.div>
   );

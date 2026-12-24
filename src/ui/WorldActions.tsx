@@ -95,7 +95,6 @@ export function WorldActions({ world }: { world: WorldId }) {
       {world === 'geometria' && (
         <>
           <ActButton world="geometria" command="reset">Reset rings</ActButton>
-          <span className="act-note mono">Drag horizontally</span>
         </>
       )}
 

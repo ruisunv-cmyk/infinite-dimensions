@@ -91,27 +91,17 @@ function NexusOverlay() {
 function WorldOverlayContent() {
   const displayedWorld = useUniverseStore((state) => state.displayedWorld);
   const telemetry = useUniverseStore((state) => state.telemetry);
-  const found = useDiscoveryStore((state) => state.found);
 
   if (displayedWorld === 'threshold') return <ThresholdOverlay />;
   if (displayedWorld === 'nexus') return <NexusOverlay />;
 
   const meta = WORLDS[displayedWorld];
-  const isFound = found.includes(meta.id);
   const ratio = telemetry?.ratio;
 
   return (
     <>
       <div className="world-copy">
-        <div className="world-copy-head">
-          <p className="kicker">
-            {meta.numeral} / 06 — {meta.epithet}
-          </p>
-          {isFound && <span className="found-tag">Fragment recovered</span>}
-        </div>
         <h1 className="world-title">{meta.name}</h1>
-        <p className="world-thesis">{meta.thesis}</p>
-        <p className="world-hint mono">{meta.hint}</p>
       </div>
 
       <div className="world-console">
