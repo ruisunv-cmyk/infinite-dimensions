@@ -12,21 +12,32 @@ export function WorldEffects() {
   // Homepage has its own bespoke lensing, refraction and restrained-bloom pipeline.
   if (world === 'threshold') return <ThresholdPostEffects />;
 
-  // Fractal Worlds keeps crisp raw stipple output (no bloom / tone-mapping haze)
-  // on every tier so its blue star-cluster lattice never washes into violet.
-  if (world === 'fractal-worlds') return null;
+  // Fractal Worlds and Hyperspace keep crisp raw stipple output (no bloom /
+  // tone-mapping haze) on every tier so blue star clusters never wash out.
+  if (world === 'fractal-worlds' || world === 'hyperspace') return null;
 
   if (quality === 'low') return null;
 
   const isLuminous = world === 'beyond' || world === 'nexus';
   const bloomIntensity =
-    quality === 'high' ? (isLuminous ? 0.95 : 0.72) : isLuminous ? 0.6 : 0.48;
+    world === 'beyond'
+      ? quality === 'high'
+        ? 0.42
+        : 0.3
+      : quality === 'high'
+        ? isLuminous
+          ? 0.85
+          : 0.62
+        : isLuminous
+          ? 0.55
+          : 0.44;
+  const bloomThreshold = world === 'beyond' ? 0.58 : 0.48;
 
   return (
     <EffectComposer multisampling={0} enableNormalPass={false}>
       <Bloom
         intensity={bloomIntensity}
-        luminanceThreshold={0.42}
+        luminanceThreshold={bloomThreshold}
         luminanceSmoothing={0.28}
         mipmapBlur
         radius={0.72}

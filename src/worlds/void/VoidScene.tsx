@@ -18,6 +18,7 @@ import {
   useWorldInput,
 } from '@/three/hooks';
 import { useDisposable } from '@/three/useDisposable';
+import { MandelboxBackdrop, type MandelboxMotion } from '@/three/MandelboxBackdrop';
 import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 
@@ -495,7 +496,7 @@ void main() {
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / max(2.0, -mv.z)), 1.0, 5.0);
+  gl_PointSize = clamp(aSize * uPixelRatio * (125.0 / max(2.0, -mv.z)), 1.0, 3.8);
 }
 `;
 
@@ -513,13 +514,17 @@ void main() {
   float d = length(c);
   if (d > 0.5) discard;
   float a = 1.0 - smoothstep(0.0, 0.5, d);
-  vec3 cool = vec3(0.4, 0.55, 0.76);
-  vec3 warm = vec3(0.9, 0.94, 1.0);
-  vec3 col = mix(cool, warm, smoothstep(0.3, 0.92, vSeed) * 0.7 + uCollapse * 0.2 + uSeam * 0.2);
-  col = mix(col, vec3(0.5, 0.58, 0.78), vKind * 0.55);
+  vec3 blue = vec3(0.06, 0.2, 0.95);
+  vec3 amethyst = vec3(0.34, 0.06, 0.95);
+  vec3 silver = vec3(0.86, 0.93, 1.0);
+  float band = smoothstep(0.2, 0.85, 0.5 + 0.5 * sin(vSeed * 31.0 + uCollapse * 2.0));
+  vec3 col = mix(blue, amethyst, band);
+  float spark = step(0.86, vSeed + uSeam * 0.1 + uCollapse * 0.08);
+  col = mix(col, silver, spark * 0.88);
+  col = mix(col, vec3(0.08, 0.16, 0.7), vKind * 0.45 * (1.0 - spark));
   float twinkle = 0.7 + 0.3 * sin(uTime * 0.7 + vSeed * 44.0);
-  float bright = 0.4 + 0.26 * uCollapse + 0.22 * uSeam + 0.45 * uPulse + 0.45 * vProx;
-  gl_FragColor = vec4(col * bright, a * a * (0.55 + 0.3 * vKind) * twinkle);
+  float bright = (0.85 + 0.4 * uCollapse + 0.35 * uSeam + 0.6 * uPulse + 0.6 * vProx) * (1.0 + spark * 1.2);
+  gl_FragColor = vec4(col * bright, a * a * (0.62 + 0.25 * vKind) * twinkle);
 }
 `;
 
@@ -534,8 +539,8 @@ void main() {
   vKind = aKind;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  float base = mix(0.9 + aSeed * 1.6, 0.6 + aSeed * 0.9, aKind);
-  gl_PointSize = clamp(base * uPixelRatio, 1.0, 3.2);
+  float base = mix(0.7 + aSeed * 1.3, 0.55 + aSeed * 0.85, aKind);
+  gl_PointSize = clamp(base * uPixelRatio, 1.0, 2.6);
 }
 `;
 
@@ -550,8 +555,13 @@ void main() {
   if (d > 0.5) discard;
   float a = 1.0 - smoothstep(0.0, 0.5, d);
   float twinkle = 0.6 + 0.4 * sin(uTime * 0.55 + vSeed * 60.0);
-  vec3 col = mix(vec3(0.55, 0.68, 0.9), vec3(0.93, 0.96, 1.0), vSeed);
-  float bright = mix(0.52, 0.32, vKind);
+  vec3 blue = vec3(0.06, 0.22, 0.95);
+  vec3 amethyst = vec3(0.32, 0.07, 0.9);
+  vec3 silver = vec3(0.86, 0.93, 1.0);
+  vec3 col = mix(blue, amethyst, smoothstep(0.2, 0.8, fract(vSeed * 7.3)));
+  float spark = step(0.8, vSeed);
+  col = mix(col, silver, spark * 0.85);
+  float bright = mix(0.58, 0.42, vKind) * (1.0 + spark * 0.7);
   gl_FragColor = vec4(col, a * a * bright * twinkle);
 }
 `;
@@ -963,6 +973,23 @@ export function VoidScene() {
     [dust, stars],
   );
 
+  // Raymarched Mandelbox star-cluster lattice in the deep sky behind the black sun.
+  const fractalMotion = useRef<MandelboxMotion>({
+    camDist: 11.5,
+    fov: 1.05,
+    orbitX: 0.55,
+    orbitY: 0.12,
+    roll: -0.18,
+    exposure: 0.95,
+    centerClear: 0.48,
+    centerRadius: 0.95,
+    centerY: 0.14,
+    centerScaleX: 0.95,
+    centerScaleY: 1.15,
+    bottomFade: 0.96,
+    vignette: 0.65,
+  });
+
   const target = useMemo(() => new THREE.Vector3(), []);
 
   useWorldCommand('void', (command) => {
@@ -1106,7 +1133,7 @@ export function VoidScene() {
     seamVeilMaterial.uniforms.uPulse.value = pulse;
 
     nebulaMaterial.uniforms.uTime.value = time;
-    nebulaMaterial.uniforms.uStrength.value = 0.62 + c * 0.15 + s.seam * 0.2 + pulse * 0.2;
+    nebulaMaterial.uniforms.uStrength.value = 0.42 + c * 0.12 + s.seam * 0.16 + pulse * 0.2;
 
     dust.mat.uniforms.uTime.value = time;
     dust.mat.uniforms.uPixelRatio.value = frameState.gl.getPixelRatio();
@@ -1117,6 +1144,12 @@ export function VoidScene() {
 
     stars.mat.uniforms.uTime.value = time;
     stars.mat.uniforms.uPixelRatio.value = frameState.gl.getPixelRatio();
+
+    fractalMotion.current.orbitX = 0.55 + s.nx * 0.22 + time * 0.02 + s.driftX * 0.12;
+    fractalMotion.current.orbitY = 0.12 + s.ny * 0.1 + s.driftY * 0.1;
+    fractalMotion.current.heat = s.seam * 0.55 + pulse * 0.5;
+    fractalMotion.current.exposure = 0.95 + c * 0.4 + s.seam * 0.15;
+    fractalMotion.current.depth = c * 1.6 + s.zoom * 0.6;
 
     const rounded = Math.round(c * 20) * 5;
     report('Collapse', `${rounded}%`, c);
@@ -1141,7 +1174,11 @@ export function VoidScene() {
         <primitive object={nebulaMaterial} attach="material" />
       </mesh>
 
+      <MandelboxBackdrop motion={fractalMotion} />
+
       <points geometry={stars.geo} material={stars.mat} frustumCulled={false} />
+
+      {/* Blue-amethyst raymarched star-cluster lattice behind the black sun */}
 
       {/* The Eclipse Gate */}
       <group ref={gateRef} position={[0, GATE_Y, GATE_Z]}>
