@@ -18,11 +18,6 @@ import {
   useWorldInput,
 } from '@/three/hooks';
 import { useDisposable } from '@/three/useDisposable';
-import {
-  MandelboxBackdrop,
-  createMandelboxPatchMaterial,
-  type MandelboxMotion,
-} from '@/three/MandelboxBackdrop';
 import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 
@@ -92,15 +87,13 @@ void main() {
   float swirl2 = fbm(vec2(a * 2.5 - r * 3.0 + uTime * 0.13, r * 5.2 + swirl * 2.0));
   float core = smoothstep(1.0, 0.0, r);
   float rim = exp(-abs(r - 0.88) * 13.0);
-  vec3 blue = vec3(0.05, 0.16, 0.88);
-  vec3 amethyst = vec3(0.26, 0.04, 0.82);
-  vec3 col = mix(blue, amethyst, smoothstep(0.2, 0.85, swirl));
-  col = mix(col, uAmethyst, smoothstep(0.35, 0.86, swirl2) * 0.45);
-  col = mix(col, uCore, pow(core, 2.4) * 0.62);
-  col += mix(uWarm, vec3(0.75, 0.86, 1.0), 0.55) * rim * 0.7;
-  float alpha = smoothstep(1.0, 0.93, r) * (0.28 + 0.2 * core);
+  vec3 col = mix(uJade, uAmethyst, smoothstep(0.32, 0.82, swirl) * 0.38);
+  col = mix(col, uWarm, smoothstep(0.34, 0.86, swirl2));
+  col = mix(col, uCore, core * 0.86);
+  col += uCore * rim * 0.85;
+  float alpha = smoothstep(1.0, 0.93, r) * (0.64 + 0.36 * core);
   alpha *= 0.82 + uAscend * 0.18;
-  gl_FragColor = vec4(col * (0.75 + uAscend * 0.5), alpha);
+  gl_FragColor = vec4(col * (1.12 + uAscend * 0.95), alpha);
 }
 `;
 
@@ -121,8 +114,8 @@ void main() {
   float falloff = exp(-r * 1.7);
   float glow = pow(max(0.0, 1.0 - r), 2.6);
   float streak = smoothstep(0.46, 0.86, rays) * falloff;
-  vec3 col = mix(vec3(0.08, 0.2, 0.85), vec3(0.32, 0.08, 0.8), 0.5) * streak * 0.6 + uWarm * glow * 0.22;
-  float alpha = clamp(glow * 0.26 + streak * 0.38, 0.0, 1.0) * uStrength;
+  vec3 col = mix(uJade, uWarm, 0.65) * streak * 0.75 + uCore * glow * 0.55;
+  float alpha = clamp(glow * 0.42 + streak * 0.52, 0.0, 1.0) * uStrength;
   gl_FragColor = vec4(col * 1.2, alpha);
 }
 `;
@@ -152,9 +145,9 @@ void main() {
   float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.1);
   float light = 0.35 + 0.65 * clamp(dot(n, normalize(vec3(0.45, 0.85, 0.4))), 0.0, 1.0);
   float pulse = 0.5 + 0.5 * sin(uTime * 0.9 + vPosW.y * 1.4 + vPosW.x);
-  vec3 col = mix(vec3(0.06, 0.07, 0.12), uWarm * 0.55, 0.2 + 0.45 * uAscend);
-  col *= 0.4 + light * 0.7;
-  col += mix(uCore, vec3(0.55, 0.72, 1.0), 0.55) * fres * (0.5 + uAscend * 0.9);
+  vec3 col = mix(vec3(0.1, 0.11, 0.13), uWarm * 0.82, 0.28 + 0.6 * uAscend);
+  col *= 0.45 + light * 0.75;
+  col += uCore * fres * (0.55 + uAscend * 1.1);
   col += uWarm * uAscend * pulse * 0.2;
   gl_FragColor = vec4(col, 1.0);
 }
@@ -175,7 +168,7 @@ void main() {
   p.z += cos(uTime * 0.11 + aSeed * 17.0) * 0.35;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / -mv.z), 1.0, 4.8);
+  gl_PointSize = clamp(aSize * uPixelRatio * (185.0 / -mv.z), 1.0, 7.5);
 }
 `;
 
@@ -192,9 +185,9 @@ void main() {
   if (d > 0.5) discard;
   float a = smoothstep(0.5, 0.0, d);
   vec3 col = mix(uJade, uWarm, smoothstep(0.15, 0.7, vSeed));
-  col = mix(col, uCore, smoothstep(0.82, 0.98, vSeed) * 0.9);
+  col = mix(col, uCore, smoothstep(0.65, 0.98, vSeed) * 0.8);
   float twinkle = 0.55 + 0.45 * sin(uTime * 0.8 + vSeed * 46.0);
-  gl_FragColor = vec4(col, a * a * 0.72 * twinkle);
+  gl_FragColor = vec4(col, a * a * 0.76 * twinkle);
 }
 `;
 
@@ -281,9 +274,9 @@ function DustField({ count }: { count: number }) {
           uTime: { value: 0 },
           uPixelRatio: { value: 1.4 },
           uAscend: { value: 0 },
-          uCore: { value: new THREE.Color('#e4eeff') },
-          uWarm: { value: new THREE.Color('#8c4dff') },
-          uJade: { value: new THREE.Color('#2b52ff') },
+          uCore: { value: new THREE.Color('#f6f0e4') },
+          uWarm: { value: new THREE.Color('#c9b58c') },
+          uJade: { value: new THREE.Color('#a9c6b6') },
         },
       }),
     [],
@@ -406,37 +399,6 @@ export function BeyondScene() {
     [],
   );
 
-  // Inside the champagne ring the portal opens directly onto the Fractal
-  // Worlds star-cluster lattice; holding to ascend descends into it.
-  const portalMandel = useMemo(
-    () =>
-      createMandelboxPatchMaterial({
-        circle: true,
-        additive: false,
-        multi: false,
-        fov: 1.3,
-        steps: 34,
-        scale: 2.65,
-        exposure: 1.2,
-      }),
-    [],
-  );
-  useEffect(() => () => portalMandel.dispose(), [portalMandel]);
-
-  const fractalMotion = useRef<MandelboxMotion>({
-    camDist: 11.0,
-    fov: 1.05,
-    orbitX: 0.38,
-    orbitY: 0.24,
-    roll: 0.2,
-    exposure: 1.1,
-    centerClear: 0.2,
-    centerRadius: 1.4,
-    centerY: 0.1,
-    bottomFade: 0.92,
-    vignette: 0.65,
-  });
-
   const shards = useMemo(() => buildShardSeeds(), []);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const target = useMemo(() => new THREE.Vector3(), []);
@@ -537,23 +499,8 @@ export function BeyondScene() {
     floorMaterial.uniforms.uTime.value = time;
     floorMaterial.uniforms.uAscend.value = s.ascend;
     if (portalLight.current) {
-      portalLight.current.intensity = 50 + s.ascend * 170;
+      portalLight.current.intensity = 70 + s.ascend * 260;
     }
-
-    portalMandel.uniforms.uTime.value = time;
-    portalMandel.uniforms.uSwirl.value = time * 0.07 + s.ascend * 1.4;
-    portalMandel.uniforms.uOrbit.value.set(
-      0.42 + Math.sin(time * 0.11) * 0.2 + s.nx * 0.2,
-      0.22 + Math.cos(time * 0.09) * 0.12 + s.ny * 0.15,
-    );
-    portalMandel.uniforms.uCamDist.value = 10.5 - s.ascend * 3.2;
-    portalMandel.uniforms.uDepth.value = s.ascend * 1.5;
-    portalMandel.uniforms.uHeat.value = s.ascend;
-    portalMandel.uniforms.uExposure.value = 1.2 + s.ascend * 0.65;
-    portalMandel.uniforms.uLinearOut.value = quality === 'low' ? 0 : 1;
-
-    fractalMotion.current.orbitX = 0.38 - time * 0.018 + s.nx * 0.15;
-    fractalMotion.current.exposure = 1.1 + s.ascend * 0.35;
 
     const e = easeOutCubic(entrance.current);
     const parallax = 1 - s.ascend * 0.45;
@@ -584,7 +531,6 @@ export function BeyondScene() {
 
   return (
     <>
-      <MandelboxBackdrop motion={fractalMotion} />
       <ambientLight intensity={0.5} color="#d8d2c4" />
       <directionalLight position={[6, 12, 8]} intensity={1.2} color="#f2ebdf" />
       <pointLight
@@ -649,10 +595,6 @@ export function BeyondScene() {
       <mesh position={[PORTAL.x, PORTAL.y, PORTAL.z]}>
         <circleGeometry args={[2.22, 96]} />
         <primitive object={portalMaterial} attach="material" />
-      </mesh>
-
-      <mesh position={[PORTAL.x, PORTAL.y, PORTAL.z + 0.06]} material={portalMandel}>
-        <planeGeometry args={[4.44, 4.44]} />
       </mesh>
 
       <group ref={ringRef} position={[PORTAL.x, PORTAL.y, PORTAL.z + 0.08]}>

@@ -15,7 +15,6 @@ import {
   useWorldInput,
 } from '@/three/hooks';
 import { useDisposable } from '@/three/useDisposable';
-import { MandelboxBackdrop, type MandelboxMotion } from '@/three/MandelboxBackdrop';
 import { useAllFragmentsFound, useDiscoveryStore } from '@/state/discoveryStore';
 import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
@@ -311,22 +310,6 @@ export function NexusScene() {
   const allFound = useAllFragmentsFound();
   const found = useDiscoveryStore((state) => state.found);
 
-  // Fractal Worlds raymarched star-cluster lattice behind the Still Point core.
-  const fractalMotion = useRef<MandelboxMotion>({
-    camDist: 11.2,
-    fov: 1.12,
-    orbitX: 0.42,
-    orbitY: 0.22,
-    roll: 0.35,
-    exposure: 1.25,
-    centerClear: 0.32,
-    centerRadius: 1.15,
-    centerScaleX: 0.85,
-    centerScaleY: 1.05,
-    bottomFade: 0.8,
-    vignette: 0.6,
-  });
-
   // Start in the open aisle halfway between two gates so no near gate frame crops the core.
   const orbit = useRef({ az: Math.PI / 6, el: 0.27, radius: 15.2, nx: 0, ny: 0 });
   const lookAt = useMemo(() => new THREE.Vector3(0, 2.75, 0), []);
@@ -371,9 +354,6 @@ export function NexusScene() {
 
     o.nx = damp(o.nx, inp.nx, 2, dt);
     o.ny = damp(o.ny, inp.ny, 2, dt);
-
-    fractalMotion.current.orbitX = 0.42 + state.clock.elapsedTime * 0.035 - o.az * 0.35;
-    fractalMotion.current.orbitY = 0.22 + o.el * 0.25;
 
     const e = easeOutCubic(entrance.current);
     const radius = o.radius + (1 - e) * 7.5;
@@ -431,8 +411,6 @@ export function NexusScene() {
       <group position={[0, 2.75, 0]}>
         <StillPointCore allFound={allFound} />
       </group>
-
-      <MandelboxBackdrop motion={fractalMotion} />
 
       <StarField count={starCount} />
     </>

@@ -26,7 +26,6 @@ import {
 import { MonumentalArchitecture } from './Architecture';
 import { OrganicMatter } from './OrganicMatter';
 import { Atmosphere } from './Atmosphere';
-import { MandelboxBackdrop } from '@/three/MandelboxBackdrop';
 
 const INTRO_DURATION = 5.1;
 
@@ -359,20 +358,6 @@ export function ThresholdScene() {
 
   return (
     <>
-      <MandelboxBackdrop
-        base={{
-          camDist: 11.4,
-          fov: 1.05,
-          orbitX: 0.52,
-          orbitY: 0.2,
-          roll: 0.28,
-          exposure: 1.8,
-          centerClear: 0.55,
-          centerRadius: 1.35,
-          bottomFade: 0.6,
-          vignette: 0.5,
-        }}
-      />
       <Atmosphere shared={shared} quality={quality} />
       <group position={[CORE_POS.x, CORE_POS.y, CORE_POS.z]}>
         <group ref={dragRigRef}>

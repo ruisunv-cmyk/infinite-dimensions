@@ -18,11 +18,6 @@ import {
   useWorldInput,
 } from '@/three/hooks';
 import { useDisposable } from '@/three/useDisposable';
-import {
-  MandelboxBackdrop,
-  createMandelboxPatchMaterial,
-  type MandelboxMotion,
-} from '@/three/MandelboxBackdrop';
 import { useEffectiveQuality } from '@/state/settingsStore';
 import { useUniverseStore } from '@/state/universeStore';
 
@@ -372,14 +367,11 @@ void main() {
   float d = length(c);
   if (d > 0.5) discard;
   float a = 1.0 - smoothstep(0.0, 0.5, d);
-  vec3 blue = vec3(0.08, 0.22, 0.95);
-  vec3 amethyst = vec3(0.34, 0.08, 0.9);
-  vec3 warm = vec3(0.95, 0.88, 0.7);
-  vec3 col = mix(blue, amethyst, smoothstep(0.25, 0.8, fract(vSeed * 9.7)));
-  float heatMix = clamp(smoothstep(0.55, 1.0, vSeed) * 0.45 + uHeat * 0.45, 0.0, 0.85);
-  col = mix(col, warm, heatMix);
+  vec3 cool = vec3(0.6, 0.8, 0.72);
+  vec3 warm = vec3(0.98, 0.9, 0.72);
+  vec3 col = mix(cool, warm, smoothstep(0.5, 1.0, vSeed) * 0.6 + uHeat * 0.3);
   float twinkle = 0.62 + 0.38 * sin(uTime * 0.8 + vSeed * 41.0);
-  gl_FragColor = vec4(col * (0.85 + 0.75 * uHeat), a * a * 0.72 * twinkle);
+  gl_FragColor = vec4(col * (0.7 + 0.7 * uHeat), a * a * 0.75 * twinkle);
 }
 `;
 
@@ -672,35 +664,6 @@ export function GeometriaScene() {
     [ringMaterials, archMaterials, dust],
   );
 
-  // Beyond the sealed far slabs lies a window into the fractal star-cluster
-  // lattice: aligning the rings slides the slabs open onto that universe.
-  const doorMandel = useMemo(
-    () =>
-      createMandelboxPatchMaterial({
-        circle: false,
-        multi: true,
-        fov: 1.25,
-        steps: 30,
-        scale: 2.65,
-        exposure: 1.25,
-      }),
-    [],
-  );
-  useEffect(() => () => doorMandel.dispose(), [doorMandel]);
-
-  const fractalMotion = useRef<MandelboxMotion>({
-    camDist: 11.0,
-    fov: 1.0,
-    orbitX: 0.32,
-    orbitY: 0.28,
-    roll: 0.22,
-    exposure: 1.05,
-    centerClear: 0.18,
-    centerRadius: 1.4,
-    bottomFade: 0.96,
-    vignette: 0.6,
-  });
-
   const target = useMemo(() => new THREE.Vector3(), []);
 
   useWorldCommand('geometria', (command) => {
@@ -834,18 +797,6 @@ export function GeometriaScene() {
     dust.mat.uniforms.uPixelRatio.value = frameState.gl.getPixelRatio();
     dust.mat.uniforms.uHeat.value = 0.3 + align * 0.4 + s.solved * 0.55;
 
-    doorMandel.uniforms.uTime.value = time;
-    doorMandel.uniforms.uSwirl.value = time * 0.08 + s.t * 0.4;
-    doorMandel.uniforms.uOrbit.value.set(0.42 + Math.sin(time * 0.07) * 0.12, 0.2 + align * 0.15);
-    doorMandel.uniforms.uCamDist.value = 11.5 - s.solved * 1.8;
-    doorMandel.uniforms.uDepth.value = s.solved * 1.2 + align * 0.4;
-    doorMandel.uniforms.uHeat.value = s.solved * 0.8;
-    doorMandel.uniforms.uExposure.value = 1.35 + s.solved * 0.7;
-    doorMandel.uniforms.uLinearOut.value = quality === 'low' ? 0 : 1;
-
-    fractalMotion.current.orbitX = 0.32 + s.nx * 0.12 + time * 0.015;
-    fractalMotion.current.exposure = 1.05 + align * 0.2 + s.solved * 0.3;
-
     if (nucleusLight.current) {
       nucleusLight.current.intensity = 14 + align * 14 + s.solved * 26 + pulse * 18;
     }
@@ -879,7 +830,6 @@ export function GeometriaScene() {
 
   return (
     <>
-      <MandelboxBackdrop motion={fractalMotion} />
       <ambientLight intensity={0.4} color="#a7bdb4" />
       <directionalLight position={[-4, 12, 6]} intensity={1.1} color="#e2ece6" />
       <directionalLight position={[5, 5, 2]} intensity={0.32} color="#c9b58c" />
@@ -988,10 +938,6 @@ export function GeometriaScene() {
           </group>
         ))}
       </group>
-
-      <mesh position={[0, 6.8, DOOR_Z - 1.6]} material={doorMandel}>
-        <planeGeometry args={[30, 16]} />
-      </mesh>
 
       <points geometry={dust.geo} material={dust.mat} frustumCulled={false} />
     </>
